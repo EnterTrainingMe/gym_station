@@ -1,7 +1,7 @@
 import { loadToken, loadCode } from './config/config.mjs';
 import { createCameraManager } from './cameras/manager.mjs';
 import { keepStreamsRegistered } from './live/go2rtc.mjs';
-import { sweepOldClips } from './clips/clips.mjs';
+import { scheduleClipSweep } from './clips/clips.mjs';
 import { initLog, log } from './logging/log.mjs';
 import { createServer } from './http/server.mjs';
 import { makeAuth } from './http/auth.mjs';
@@ -23,7 +23,7 @@ const token = await loadToken(DATA, process.env.TOKEN);
 const code = await loadCode(DATA, process.env.CODE);
 const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE });
 keepStreamsRegistered(() => manager.list());
-sweepOldClips(DATA);
+scheduleClipSweep(DATA);
 
 const isAuthorized = makeAuth(token);
 let hub = { broadcast: () => {} };

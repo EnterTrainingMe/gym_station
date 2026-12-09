@@ -9,7 +9,7 @@ import { log } from '../logging/log.mjs';
 
 const run = promisify(execFile);
 const PRE_S = 2;                 // pre-roll added before the tap
-const CLIP_TTL_MS = 7 * 86400e3; // the phone lists them later (Recordings), so keep a week
+const CLIP_TTL_MS = Number(process.env.CLIP_TTL_HOURS ?? 24) * 3600e3; // clips are pulled to the phone right away: keep one day
 
 export const clipPath = (dataDir, id) => `${dataDir}/clips/${id}.mp4`;
 
@@ -51,12 +51,29 @@ export async function listClips(dataDir, limit = 40) {
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
 }
 
-export function sweepOldClips(dataDir) {
-  setInterval(async () => {
-    const dir = `${dataDir}/clips`;
-    for (const n of await readdir(dir).catch(() => [])) {
-      const s = await stat(`${dir}/${n}`);
-      if (Date.now() - s.mtimeMs > CLIP_TTL_MS) await rm(`${dir}/${n}`, { force: true });
-    }
-  }, 3600e3);
+/** Deletes everything in data/clips older than [ttlMs] (mp4, sidecar json, leftovers). Returns how many files went. */
+export async function sweepClips(dataDir, { ttlMs = CLIP_TTL_MS, now = Date.now() } = {}) {
+  const dir = `${dataDir}/clips`;
+  let removed = 0;
+  for (const n of await readdir(dir).catch(() => [])) {
+    try {
+      if (now - (await stat(`${dir}/${n}`)).mtimeMs > ttlMs) { await rm(`${dir}/${n}`, { force: true }); removed++; }
+    } catch { /* vanished meanwhile */ }
+  }
+  return removed;
+}
+
+/** ms from [now] to the next [hourUtc]:00 UTC. */
+export function msUntilNext(hourUtc, now = Date.now()) {
+  const d = new Date(now);
+  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hourUtc);
+  return (next > now ? next : next + 86400e3) - now;
+}
+
+/** Cleans at boot (a Pi that was off for days must not keep stale clips), then every day at 04:00 UTC. */
+export function scheduleClipSweep(dataDir, hourUtc = 4) {
+  const run = (why) => sweepClips(dataDir).then((removed) => log('info', 'clips_swept', { why, removed })).catch((e) => log('warn', 'clips_sweep_failed', { message: e.message }));
+  run('boot');
+  const next = () => setTimeout(() => { run('daily'); next(); }, msUntilNext(hourUtc)).unref();
+  next();
 }

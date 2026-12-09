@@ -1,5 +1,6 @@
 import { rtspUrlOf } from '../cameras/cameras.mjs';
 import { log } from '../logging/log.mjs';
+import { StationError } from '../errors/errors.mjs';
 
 const API = process.env.GO2RTC_API ?? 'http://127.0.0.1:1984';
 
@@ -11,6 +12,13 @@ export async function registerStream(c) {
   const q = new URLSearchParams({ name: c.id, src: rtspUrlOf(c) + media });
   const r = await fetch(`${API}/api/streams?${q}`, { method: 'PUT' });
   if (!r.ok) throw new Error(`go2rtc rejected ${c.id}: ${r.status}`);
+}
+
+/** One JPEG of what the camera sees now, from the session go2rtc already holds (no extra load on the Tapo). Waits for a keyframe: ~1-2 s. */
+export async function grabFrame(id) {
+  const r = await fetch(`${API}/api/frame.jpeg?${new URLSearchParams({ src: id })}`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (!r?.ok) throw new StationError('STREAM_NOT_BUFFERING', `no picture from ${id} (${r?.status ?? 'go2rtc unreachable'})`, 503);
+  return Buffer.from(await r.arrayBuffer());
 }
 
 export async function removeStream(id) {
