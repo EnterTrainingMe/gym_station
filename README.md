@@ -45,3 +45,5 @@ Tests: `cd station && npm install && npm test`.
 The token (data/token) is the only secret on the LAN. It is shown only as a QR on the Pi's own screen (`/pair/info`
 answers loopback only). Camera passwords live in `data/cameras.json` (mode 600) and never leave the Pi: not in any API
 response, log or error. Camera/scan endpoints only accept LAN addresses.
+
+Where this is going: [docs/vision.md](docs/vision.md) (a TV for your training: recordings on demand, split screen, set info + coach hint, live feedback later).
