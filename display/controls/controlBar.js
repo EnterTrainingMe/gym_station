@@ -35,10 +35,12 @@ export function initControls(actions) {
       document.body.classList.add('idle'); // also hides the mouse cursor
     }, HIDE_AFTER_MS);
   };
+  document.getElementById('hot').addEventListener('mousemove', wake);
   addEventListener('mousemove', wake);
   addEventListener('mousedown', wake);
   addEventListener('fullscreenchange', wake);
   document.body.classList.add('idle');
+  wake(); // visible for a few seconds at start, so it is discoverable
   return { refresh: () => { if (!bar.hidden) render(); } };
 }
 
