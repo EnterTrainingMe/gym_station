@@ -2,25 +2,44 @@
 
 Tapo camera(s) → Raspberry Pi → screen, remote-controlled from the ETM phone app.
 
+## Set up (10 minutes, nothing to edit by hand)
+
+**Before, in the Tapo app** (once per camera): Camera → Settings → Advanced Settings → **Camera Account** → create a
+username + password (this is *not* your Tapo login). Give the camera a fixed IP in your router if you can.
+
+1. **Pi:** `git clone` this repo, `docker compose up -d --build`.
+2. **Screen:** open `http://localhost:8080/` in Chromium kiosk (`chromium --kiosk http://localhost:8080/`).
+   It shows a **QR code**.
+3. **Phone** (ETM app → workout → set camera screen → camera icon, admin for now): **Scan QR code**. Paired.
+4. **Add a camera:** tap **Add a camera**, the app lists the cameras found on your network, pick one, type the camera
+   account, **Test and add**. A wrong password, an unplugged camera or a wrong network are told apart in plain words.
+
+Add more cameras the same way (front, side, other room). Nothing needs a restart.
+
+## When something is wrong
+- The **screen** shows why a camera is not recording (login refused, unreachable, ...).
+- The **phone** shows the same in its own language, and sends every station error to the ETM admin debug console
+  (kind `manual`, type `GymStation`) so it can be found later with the user and the time.
+- The **Pi** keeps its own log: `data/logs/station.jsonl` (JSON lines, credentials redacted, rotated at 2 MB).
+  `GET /diagnostics?token=…` returns camera status + the last 80 lines. Quick look: `docker compose logs -f station`.
+
 | Folder | Feature |
 |---|---|
-| `cameras.json` | which cameras exist (copy `cameras.example.json`, not committed) |
-| `station/src/cameras` | load + validate cameras, public view |
-| `station/src/live` | go2rtc registration: one RTSP session per Tapo, WebRTC + re-stream |
+| `station/src/config` | token (generated on first start) |
+| `station/src/cameras` | camera store (data/cameras.json), runtime manager (add/remove, status), routes |
+| `station/src/setup` | LAN scan for RTSP devices, camera probe (tells login / network / path errors apart) |
+| `station/src/pairing` | QR payload + SVG, loopback-only `/pair/info` |
+| `station/src/live` | go2rtc: one RTSP session per Tapo, WebRTC + re-stream |
 | `station/src/buffer` | per-camera ffmpeg ring buffer (3 min of 2 s segments) |
-| `station/src/clips` | cut a clip from the buffer, clip cleanup |
-| `station/src/realtime` | WebSocket hub + message handling ([protocol](docs/protocol.md)) |
-| `station/src/http` | `/cameras`, `/clips/:id.mp4`, static display |
-| `display/live` `playback` `measures` `realtime` | the screen page, one folder per feature |
+| `station/src/clips` | cut a clip from the buffer, clip download, cleanup |
+| `station/src/realtime` | WebSocket hub (phone/display roles) + message handling ([protocol](docs/protocol.md)) |
+| `station/src/errors` `logging` `diagnostics` | error codes + redaction, jsonl log, `/ping` `/diagnostics` |
+| `station/src/http` | server, auth, JSON helpers, static display |
+| `display/live` `playback` `measures` `setup` `realtime` | the screen page, one folder per feature |
 
-## Run (on the Pi)
-```
-cp cameras.example.json cameras.json   # real RTSP URLs
-cp .env.example .env                   # set TOKEN
-docker compose up -d --build
-chromium --kiosk "http://localhost:8080/?token=<TOKEN>"
-```
 Tests: `cd station && npm install && npm test`.
 
-## Adding a camera
-Add an entry to `cameras.json` (unique `id`, `[a-z0-9_-]`) and restart `station`. Nothing else changes.
+## Security
+The token (data/token) is the only secret on the LAN. It is shown only as a QR on the Pi's own screen (`/pair/info`
+answers loopback only). Camera passwords live in `data/cameras.json` (mode 600) and never leave the Pi: not in any API
+response, log or error. Camera/scan endpoints only accept LAN addresses.

@@ -2,6 +2,12 @@
   "name": "gym-station",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node src/index.mjs", "test": "node --test \"src/**/*.test.mjs\"" },
-  "dependencies": { "ws": "^8.18.0" }
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test \"src/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
 }

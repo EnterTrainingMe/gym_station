@@ -1,19 +1,34 @@
+import { rtspUrlOf } from '../cameras/cameras.mjs';
+import { log } from '../logging/log.mjs';
+
 const API = process.env.GO2RTC_API ?? 'http://127.0.0.1:1984';
+
+export async function registerStream(c) {
+  const q = new URLSearchParams({ name: c.id, src: rtspUrlOf(c) });
+  const r = await fetch(`${API}/api/streams?${q}`, { method: 'PUT' });
+  if (!r.ok) throw new Error(`go2rtc rejected ${c.id}: ${r.status}`);
+}
+
+export async function removeStream(id) {
+  await fetch(`${API}/api/streams?${new URLSearchParams({ src: id })}`, { method: 'DELETE' }).catch(() => {});
+}
 
 async function registerMissing(cameras) {
   const existing = await (await fetch(`${API}/api/streams`)).json();
   for (const c of cameras) {
     if (existing[c.id]) continue;
-    const q = new URLSearchParams({ name: c.id, src: c.rtspUrl });
-    const r = await fetch(`${API}/api/streams?${q}`, { method: 'PUT' });
-    if (!r.ok) throw new Error(`go2rtc rejected ${c.id}: ${r.status}`);
-    console.log('live: registered', c.id);
+    await registerStream(c);
+    log('info', 'live_registered', { cameraId: c.id });
   }
 }
 
-// Idempotent and periodic so a go2rtc restart is healed within 10 s.
-export function keepStreamsRegistered(cameras) {
-  const tick = () => registerMissing(cameras).catch((e) => console.error('live:', e.message));
+let warned = false;
+/** Idempotent and periodic so a go2rtc restart is healed within 10 s. [getCameras] is read each tick (cameras change at runtime). */
+export function keepStreamsRegistered(getCameras) {
+  const tick = () => registerMissing(getCameras()).then(() => (warned = false)).catch((e) => {
+    if (!warned) log('error', 'go2rtc_unreachable', { message: e.message }); // once per outage, not every 10 s
+    warned = true;
+  });
   tick(); setInterval(tick, 10_000);
 }
 

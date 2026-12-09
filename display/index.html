@@ -10,7 +10,16 @@
   #badge{position:absolute;top:12px;left:12px;z-index:2;padding:4px 10px;border-radius:12px;background:#0008;font-size:18px}
   #badge.rec{background:#d22}
   #summary{font-size:22px;margin-bottom:8px}
+  #health{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:3;padding:10px 18px;border-radius:12px;background:#b33;font-size:22px}
+  #setup{position:absolute;inset:0;z-index:5;background:#0b0b0f;display:flex;align-items:center;justify-content:center;gap:48px;padding:32px}
+  #setup[hidden],#health[hidden]{display:none}
+  #setup .qr{width:min(42vh,42vw);background:#fff;padding:12px;border-radius:12px}
+  #setup .qr svg{width:100%;height:auto;display:block}
+  #setup:not(:has(.qr svg)) .qr{display:none}
+  #setup h1{font-size:44px;margin:0 0 16px} #setup ol{font-size:26px;line-height:1.6;padding-left:28px} .small{opacity:.5}
 </style></head><body>
+<div id="setup" hidden></div>
+<div id="health" hidden></div>
 <div id="stage">
   <div id="main"><div id="badge"></div><iframe id="live" allow="autoplay"></iframe><video id="clip" muted playsinline hidden></video></div>
   <div id="panel"><div id="summary"></div><canvas id="chart"></canvas></div>

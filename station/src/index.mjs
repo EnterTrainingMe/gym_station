@@ -1,19 +1,39 @@
-import { loadCameras } from './cameras/cameras.mjs';
+import { loadToken } from './config/config.mjs';
+import { createCameraManager } from './cameras/manager.mjs';
 import { keepStreamsRegistered } from './live/go2rtc.mjs';
-import { startRingBuffer } from './buffer/ringBuffer.mjs';
 import { sweepOldClips } from './clips/clips.mjs';
+import { initLog, log } from './logging/log.mjs';
 import { createServer } from './http/server.mjs';
+import { makeAuth } from './http/auth.mjs';
+import { staticRoutes } from './http/static.mjs';
+import { cameraRoutes } from './cameras/routes.mjs';
+import { setupRoutes } from './setup/routes.mjs';
+import { pairRoutes } from './pairing/routes.mjs';
+import { diagnosticsRoutes } from './diagnostics/routes.mjs';
+import { clipRoutes } from './clips/routes.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 
-const { TOKEN, PORT = 8080, DATA = '/data', CAMERAS_FILE = '/config/cameras.json', DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
-if (!TOKEN) throw new Error('TOKEN is required');
+const { PORT = 8080, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = '0.1.0',
+  DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
+const port = Number(PORT);
 
-const cameras = await loadCameras(CAMERAS_FILE);
-keepStreamsRegistered(cameras);
-for (const c of cameras) await startRingBuffer(DATA, c);
+await initLog(DATA);
+const token = await loadToken(DATA, process.env.TOKEN);
+const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE });
+keepStreamsRegistered(() => manager.list());
 sweepOldClips(DATA);
 
-const { server, isAuthorized } = createServer({ token: TOKEN, dataDir: DATA, cameras, displayDir: DISPLAY_DIR });
-attachHub(server, isAuthorized, makeHandler(DATA, cameras));
-server.listen(PORT, () => console.log(`station on ${PORT}, cameras: ${cameras.map((c) => c.id).join(', ')}`));
+const isAuthorized = makeAuth(token);
+let hub = { broadcast: () => {} };
+const server = createServer([
+  diagnosticsRoutes({ manager, isAuthorized, version: VERSION }),
+  pairRoutes({ port, token, hostOverride: GYM_HOST }),
+  cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
+  setupRoutes({ isAuthorized }),
+  clipRoutes({ dataDir: DATA, isAuthorized }),
+  staticRoutes({ displayDir: DISPLAY_DIR }),
+]);
+hub = attachHub(server, isAuthorized, makeHandler(DATA, manager));
+server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));
+process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { message: e?.message, stack: e?.stack }));

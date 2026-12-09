@@ -4,6 +4,8 @@ import { readdir, rm, mkdir, writeFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { SEG, pickSegments } from '../buffer/segments.mjs';
 import { bufferDir } from '../buffer/ringBuffer.mjs';
+import { StationError, redact } from '../errors/errors.mjs';
+import { log } from '../logging/log.mjs';
 
 const run = promisify(execFile);
 const PRE_S = 2;                 // pre-roll added before the tap
@@ -17,11 +19,17 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
   await new Promise((r) => setTimeout(r, (SEG + 1) * 1000));
   const dir = bufferDir(dataDir, cameraId);
   const sel = pickSegments(await readdir(dir), fromMs / 1000 - PRE_S, toMs / 1000);
-  if (!sel) throw new Error('nothing buffered for that range');
+  if (!sel) throw new StationError('NO_FOOTAGE', `nothing buffered for ${cameraId} in that range`);
   const id = randomUUID(), list = `${dataDir}/clips/${id}.txt`;
   await writeFile(list, sel.files.map((f) => `file '${dir}/${f}'`).join('\n'));
-  await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(sel.offset),
-    '-t', String(sel.duration + PRE_S), '-c', 'copy', '-movflags', '+faststart', clipPath(dataDir, id)]);
+  try {
+    await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(sel.offset),
+      '-t', String(sel.duration + PRE_S), '-c', 'copy', '-movflags', '+faststart', clipPath(dataDir, id)]);
+  } catch (e) {
+    const code = e.code === 'ENOENT' ? 'FFMPEG_MISSING' : 'CLIP_CUT_FAILED';
+    log('error', 'clip_cut_failed', { cameraId, code, stderr: redact(e.stderr ?? e.message).slice(-500) });
+    throw new StationError(code, 'could not cut the clip', 500);
+  }
   await rm(list);
   return id;
 }

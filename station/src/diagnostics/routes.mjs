@@ -1,0 +1,12 @@
+import { json } from '../http/respond.mjs';
+import { recentLogs } from '../logging/log.mjs';
+
+const startedAt = Date.now();
+
+/** GET /ping (public: lets the phone tell "station not reachable" from "wrong token"), GET /diagnostics (auth). */
+export const diagnosticsRoutes = ({ manager, isAuthorized, version }) => async (req, res, u) => {
+  if (u.pathname === '/ping') return json(res, 200, { name: 'gym-station', version, cameras: manager.list().length }), true;
+  if (u.pathname !== '/diagnostics') return false;
+  if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  return json(res, 200, { version, uptimeS: Math.round((Date.now() - startedAt) / 1000), cameras: await manager.statuses(), recent: await recentLogs(80) }), true;
+};
