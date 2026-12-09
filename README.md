@@ -9,7 +9,7 @@ username + password (this is *not* your Tapo login). Give the camera a fixed IP 
 
 1. **Pi:** `git clone` this repo, `docker compose up -d --build`.
 2. **Screen:** open the station page in a maximized app window (not `--kiosk`: kiosk hides the desktop bar and, with no
-   keyboard, you cannot get out): `chromium --app=http://localhost:8080/ --start-maximized`. It shows a **QR code**.
+   keyboard, you cannot get out): `chromium --app=http://localhost:8090/ --start-maximized`. It shows a **QR code**.
    Move the mouse: **Fullscreen / Exit fullscreen**, camera buttons, **Live** and **Pair phone** (the QR again) appear
    and hide after a few seconds. Everything on the screen works with the mouse alone.
 3. **Phone** (ETM app → workout → set camera screen → camera icon, admin for now): **Scan QR code**. Paired.

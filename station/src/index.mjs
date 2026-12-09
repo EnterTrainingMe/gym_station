@@ -14,7 +14,7 @@ import { clipRoutes } from './clips/routes.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 
-const { PORT = 8080, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = '0.1.0',
+const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = '0.1.0',
   DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
 const port = Number(PORT);
 

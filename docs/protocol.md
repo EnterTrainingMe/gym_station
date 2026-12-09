@@ -1,6 +1,6 @@
 # Station protocol
 
-WebSocket `ws://<pi>:8080/ws?token=TOKEN[&role=display]` (phone and display both connect; the display adds `role=display`). JSON messages.
+WebSocket `ws://<pi>:8090/ws?token=TOKEN[&role=display]` (phone and display both connect; the display adds `role=display`). JSON messages.
 Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`).
 
 | Direction | Message | Effect |

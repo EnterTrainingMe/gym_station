@@ -7,7 +7,7 @@ services:
   station:
     build: { context: ., dockerfile: station/Dockerfile }
     restart: unless-stopped
-    network_mode: host # port 8080; sees the LAN (QR address, camera scan)
+    network_mode: host # port 8090; sees the LAN (QR address, camera scan)
     # Optional overrides: TOKEN (default: generated into data/token), GYM_HOST (address shown in the QR), PORT.
     env_file: [{ path: .env, required: false }]
     volumes: ["./data:/data"] # cameras.json (passwords: chmod 600), token, logs/station.jsonl, buffer, clips
