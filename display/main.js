@@ -19,5 +19,5 @@ connect(token, (m) => {
   if (m.type === 'recording') { if (m.on) live(m.cameraId); setBadge(m.on); }
   else if (m.type === 'live') live(m.cameraId);
   else if (m.type === 'playClip') { current = m.cameraId; hideMeasures(); playClip(m.clipId, token); setBadge(); }
-  else if (m.type === 'showMeasures') { current = m.cameraId; showMeasures(m.measures, playClip(m.clipId, token)); setBadge(); }
+  else if (m.type === 'showMeasures') { current = m.cameraId; showMeasures(m.measures, playClip(m.clipId, token, m.range)); setBadge(); }
 });
