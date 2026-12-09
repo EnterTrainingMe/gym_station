@@ -1,14 +1,32 @@
 import { cutClip } from '../clips/clips.mjs';
 import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
+import { cleanScreen, cleanSetInfo, defaultScreen, withLive } from '../screen/screen.mjs';
 
 // See docs/protocol.md. Every message that concerns a camera carries cameraId. Failures carry a `code` (errors.mjs).
-const RELAYED = ['showMeasures', 'playClip', 'live']; // phone -> display, forwarded untouched
 
 export function makeHandler(dataDir, manager) {
   const startedAt = new Map(); // cameraId -> epoch ms of startSet
+  let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
+  let setInfo = null;
+  const ids = () => manager.list().map((c) => c.id);
+  // A camera added later, or removed while a pane shows it, must not leave the screen empty or pointing at nothing.
+  const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids()[0]));
 
-  return async function handle(msg, all, others) {
+  /** What a newly connected client must know at once (the display after a reload, a second phone). */
+  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : [])];
+
+  async function handle(msg, all) {
+    if (msg.type === 'screen') {
+      const next = cleanScreen(msg, ids());
+      if (!next) return all({ type: 'error', code: 'UNKNOWN', error: 'invalid screen' });
+      chosen = next;
+      return all({ type: 'screen', ...screen() });
+    }
+    if (msg.type === 'setInfo') {
+      setInfo = cleanSetInfo(msg.info);
+      return all({ type: 'setInfo', info: setInfo });
+    }
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
     if (msg.type === 'startSet') {
       // Refuse early with the real reason (wrong password, unplugged...) instead of failing 3 s after STOP.
@@ -19,6 +37,8 @@ export function makeHandler(dataDir, manager) {
       }
       startedAt.set(msg.cameraId, Date.now());
       all({ type: 'recording', cameraId: msg.cameraId, on: true });
+      const cur = screen(), live = withLive(cur, msg.cameraId);
+      if (live !== cur) { chosen = live; all({ type: 'screen', ...screen() }); }
     } else if (msg.type === 'stopSet' && startedAt.has(msg.cameraId)) {
       const from = startedAt.get(msg.cameraId); startedAt.delete(msg.cameraId);
       all({ type: 'recording', cameraId: msg.cameraId, on: false });
@@ -28,6 +48,7 @@ export function makeHandler(dataDir, manager) {
         log('error', 'clip_failed', { cameraId: msg.cameraId, code, message: e.message });
         all({ type: 'clipFailed', cameraId: msg.cameraId, code, error: String(e.message) });
       }
-    } else if (RELAYED.includes(msg.type)) others(msg);
-  };
+    }
+  }
+  return Object.assign(handle, { snapshot });
 }

@@ -13,11 +13,19 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"error", cameraId?, code, error}` | e.g. `startSet` refused because the camera is offline (real reason, not a timeout) |
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
-| phone → display | `{type:"playClip", cameraId, clipId}` | display plays the clip (looped) |
-| phone → display | `{type:"showMeasures", cameraId, clipId, measures, range?}` | clip + velocity chart with playhead; `range:{start,end}` (s on the clip) loops only the set |
-| phone → display | `{type:"live", cameraId}` | back to live view |
+| phone/display → station → all | `{type:"screen", layout:"single"\|"split", panes:[Pane]}` | what the Pi screen shows. 1 pane (`single`) or 2 side by side (`split`). The station validates, **keeps it** and replays it to every client that connects (a reloaded display, a second phone) |
+| phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
-`measures` = `{ summary?: {reps, meanVelocity, peakVelocity}, series: [{t, v}] }` (t seconds from clip start, v m/s).
+`Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?, range?:{start,end}, measures?}`.
+A clip pane loops (the whole clip, or `range` in seconds = only the set) and draws its own `measures` chart under it, so two
+recordings can be compared side by side, or live next to the last set. Starting a set (`startSet`) switches the screen to that
+camera's live view unless it is already shown. If a camera disappears the screen falls back to the first camera, live.
+
+`info` = `{exercise, set?:"2/4", weight?:"100 kg", reps?:"5", restEndsAt?:<epoch ms>, hint?}`: the display counts the rest
+down itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
+trimmed and capped by the station (`hint` 300 chars).
+
+`measures` = `{ summary?: {reps, meanVelocity, peakVelocity}, series: [{t, v}], unit? }` (t seconds from clip start, v in `unit`, default `m/s`; bodyweight movements have no bar scale, so they use `torso/s`: hip speed in torso lengths per second).
 `t` is on the timeline of the clip the **station** holds (the phone adds its trim offset), so the phone never re-uploads
 the trimmed video. The phone converts its analysis output into this shape; the display knows nothing about the analysis code.
 

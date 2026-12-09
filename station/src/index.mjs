@@ -35,6 +35,7 @@ const server = createServer([
   clipRoutes({ dataDir: DATA, isAuthorized }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
-hub = attachHub(server, isAuthorized, makeHandler(DATA, manager));
+const handler = makeHandler(DATA, manager);
+hub = attachHub(server, isAuthorized, handler, handler.snapshot);
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));
 process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { message: e?.message, stack: e?.stack }));

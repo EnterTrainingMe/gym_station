@@ -1,38 +1,37 @@
 import { connect } from './realtime/connection.js';
-import { showLive } from './live/liveView.js';
 import { renderHealth } from './live/cameraHealth.js';
-import { playClip } from './playback/clipPlayer.js';
-import { showMeasures, hideMeasures } from './measures/measuresPanel.js';
+import { renderScreen, markRecording, currentCamera } from './screen/screenView.js';
+import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
 
-const badge = document.getElementById('badge');
-let token = '', pair = null, cameras = [], current = null, phones = 0, showPair = false, dismissed = false, setupVisible = false;
+let token = '', pair = null, cameras = [], phones = 0, showPair = false, dismissed = false, setupVisible = false;
+let screen = null, link = null;
+const recording = new Set();
+
+const cameraName = (id) => cameras.find((c) => c.id === id)?.name ?? id ?? '';
+const send = (o) => link?.send(o);
 
 const controls = initControls({
   getCameras: () => cameras,
-  getCurrent: () => current,
+  getCurrent: currentCamera,
   getPairOpen: () => setupVisible,
-  onCamera: (id) => live(id),
-  onLive: () => live(current ?? cameras[0]?.id ?? null),
+  onCamera: (id) => send({ type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: id }] }),
+  onLive: () => send({ type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: currentCamera() ?? cameras[0]?.id }] }),
   onPair: () => { dismissed = setupVisible; showPair = !setupVisible; render(); }, // Close also works on the automatic pairing screen
 });
 
 function render() {
   setupVisible = renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair, dismissed });
+  if (screen) { renderScreen(screen, { token, cameraName }); markRecording(recording); }
   controls?.refresh();
-  renderHealth(cameras.find((c) => c.id === current));
-}
-function live(cameraId) { current = cameraId; hideMeasures(); if (cameraId) showLive(cameraId); setBadge(); render(); }
-function setBadge(rec = false) {
-  const name = cameras.find((c) => c.id === current)?.name ?? current ?? '';
-  badge.textContent = (rec ? '● REC ' : '') + name; badge.className = rec ? 'rec' : '';
+  renderHealth(cameras.find((c) => c.id === currentCamera()));
 }
 
 async function loadCameras() {
   try {
     cameras = await (await fetch(`/cameras?token=${encodeURIComponent(token)}`)).json();
-    if (!cameras.some((c) => c.id === current)) live(cameras[0]?.id ?? null); else render();
+    render();
   } catch { /* station restarting: next poll */ }
 }
 
@@ -42,11 +41,10 @@ token = pair.token;
 await loadCameras();
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
-connect(token, (m) => {
+link = connect(token, (m) => {
   if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }
   else if (m.type === 'camerasChanged') loadCameras();
-  else if (m.type === 'recording') { if (m.on) live(m.cameraId); setBadge(m.on); }
-  else if (m.type === 'live') live(m.cameraId);
-  else if (m.type === 'playClip') { current = m.cameraId; hideMeasures(); playClip(m.clipId, token); setBadge(); }
-  else if (m.type === 'showMeasures') { current = m.cameraId; showMeasures(m.measures, playClip(m.clipId, token, m.range)); setBadge(); }
+  else if (m.type === 'recording') { m.on ? recording.add(m.cameraId) : recording.delete(m.cameraId); markRecording(recording); }
+  else if (m.type === 'screen') { screen = m; render(); }
+  else if (m.type === 'setInfo') renderSetInfo(m.info);
 }, undefined, 'display');

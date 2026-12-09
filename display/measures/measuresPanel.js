@@ -1,21 +1,17 @@
-// measures = { summary?: {reps, meanVelocity, peakVelocity}, series: [{t, v}] }  (t in s, v in m/s). docs/protocol.md
-const panel = document.getElementById('panel');
-const canvas = document.getElementById('chart');
-const summary = document.getElementById('summary');
-let raf = 0;
-
-export function showMeasures(measures, video) {
-  panel.style.display = 'flex';
+// measures = { summary?: {reps, meanVelocity, peakVelocity}, series: [{t, v}], unit? }  (t in s, v in `unit`, default m/s). docs/protocol.md
+// One chart per pane; returns a stop() for when the pane goes away.
+export function drawMeasures(box, measures, video) {
+  const unit = measures.unit ?? 'm/s';
   const s = measures.summary;
-  summary.textContent = s ? `${s.reps ?? '-'} reps · mean ${s.meanVelocity?.toFixed(2)} m/s · peak ${s.peakVelocity?.toFixed(2)} m/s` : '';
-  cancelAnimationFrame(raf);
-  const draw = () => { drawChart(measures.series ?? [], video.currentTime); raf = requestAnimationFrame(draw); };
+  const summary = box.querySelector('.summary'), canvas = box.querySelector('canvas');
+  summary.textContent = s ? `${s.reps ?? '-'} reps · mean ${s.meanVelocity?.toFixed(2) ?? '-'} ${unit} · peak ${s.peakVelocity?.toFixed(2) ?? '-'} ${unit}` : '';
+  let raf = 0;
+  const draw = () => { drawChart(canvas, measures.series ?? [], video.currentTime); raf = requestAnimationFrame(draw); };
   draw();
+  return () => cancelAnimationFrame(raf);
 }
 
-export function hideMeasures() { cancelAnimationFrame(raf); panel.style.display = 'none'; }
-
-function drawChart(series, now) {
+function drawChart(canvas, series, now) {
   const w = (canvas.width = canvas.clientWidth), h = (canvas.height = canvas.clientHeight);
   const g = canvas.getContext('2d');
   if (series.length < 2) return;
