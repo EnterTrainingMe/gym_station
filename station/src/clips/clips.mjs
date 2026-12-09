@@ -36,6 +36,14 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
   return id;
 }
 
+/** Deletes one clip (mp4 + sidecar). false when it was not there. */
+export async function deleteClip(dataDir, id) {
+  const gone = await stat(clipPath(dataDir, id)).then(() => true, () => false);
+  await rm(clipPath(dataDir, id), { force: true });
+  await rm(`${dataDir}/clips/${id}.json`, { force: true });
+  return gone;
+}
+
 /** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes}]. Clips without a sidecar are skipped. */
 export async function listClips(dataDir, limit = 40) {
   const dir = `${dataDir}/clips`, out = [];

@@ -37,3 +37,17 @@ test('msUntilNext: the next 04:00 UTC, today or tomorrow', () => {
   assert.equal(msUntilNext(4, at(5)), 23 * 3600e3);
   assert.equal(msUntilNext(4, at(4)), 24 * 3600e3);
 });
+
+import { deleteClip } from './clips.mjs';
+import { readdir as ls } from 'node:fs/promises';
+
+test('deleteClip removes the mp4 and its sidecar, and is idempotent', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/del-`);
+  await mkdir(`${dir}/clips`);
+  const id = '00000000-0000-0000-0000-0000000000aa';
+  await writeFile(`${dir}/clips/${id}.mp4`, 'x');
+  await writeFile(`${dir}/clips/${id}.json`, '{}');
+  assert.equal(await deleteClip(dir, id), true);
+  assert.deepEqual(await ls(`${dir}/clips`), []);
+  assert.equal(await deleteClip(dir, id), false);
+});
