@@ -36,6 +36,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `DELETE /cameras/:id` | token | |
 | `GET /setup/scan` | token | `[{host}]`: RTSP (port 554) devices on the station's /24 |
 | `POST /setup/probe` | token | same body: `{ok:true}` or `{ok:false, code, message}` (always 200) |
+| `POST /pair/code` | none | `{code}` (5 digits, shown on the Pi screen) -> `{token}`; 401 `UNAUTHORIZED` if wrong, 429 `RATE_LIMITED` after 5 wrong tries in a minute (whole station) |
 | `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes}]` (kept 7 days; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /diagnostics` | token | camera status + last 80 log lines |
@@ -46,5 +47,5 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 `CAMERA_UNREACHABLE` (nothing at that IP/port), `CAMERA_AUTH_FAILED` (camera account wrong), `CAMERA_STREAM_NOT_FOUND`
 (path), `CAMERA_TIMEOUT`, `STREAM_NOT_BUFFERING` (camera ok, station not recording), `FFMPEG_MISSING`, `NO_FOOTAGE`
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
-`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
+`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.

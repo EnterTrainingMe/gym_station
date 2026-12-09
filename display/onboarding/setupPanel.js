@@ -15,8 +15,8 @@ export function renderSetup({ pair, phones, cameraCount, force = false, dismisse
     : ['Phone connected ✓', 'Tap <b>Add a camera</b> in the app', 'Pick your Tapo camera and enter its <b>camera account</b>'];
   el.innerHTML = `<div class="qr">${needPhone ? pair.svg : ''}</div>
     <div><h1>${needPhone ? 'Pair your phone' : 'Add your first camera'}</h1><ol>${steps.map((s) => `<li>${s}</li>`).join('')}</ol>
-    <p class="small">${needPhone
-      ? `No camera on the phone? Type it in the app: address <b>${pair.host}:${pair.port}</b> · token <b>${pair.token}</b>`
+    <p class="${needPhone ? 'hint' : 'small'}">${needPhone
+      ? `No camera on the phone? In the app enter the address <b>${pair.host}:${pair.port}</b> and the code <b class="code">${pair.code}</b>`
       : `${pair.host}:${pair.port}`}</p></div>`;
   return true;
 }

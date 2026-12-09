@@ -3,8 +3,12 @@ import { log } from '../logging/log.mjs';
 
 const API = process.env.GO2RTC_API ?? 'http://127.0.0.1:1984';
 
+// Video only by default: the camera hears the screen's own speakers (echo), and nothing here needs sound.
+// GYM_AUDIO=1 keeps the camera's audio (live + clips).
+const media = process.env.GYM_AUDIO === '1' ? '' : '#media=video';
+
 export async function registerStream(c) {
-  const q = new URLSearchParams({ name: c.id, src: rtspUrlOf(c) });
+  const q = new URLSearchParams({ name: c.id, src: rtspUrlOf(c) + media });
   const r = await fetch(`${API}/api/streams?${q}`, { method: 'PUT' });
   if (!r.ok) throw new Error(`go2rtc rejected ${c.id}: ${r.status}`);
 }

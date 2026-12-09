@@ -1,4 +1,4 @@
-import { loadToken } from './config/config.mjs';
+import { loadToken, loadCode } from './config/config.mjs';
 import { createCameraManager } from './cameras/manager.mjs';
 import { keepStreamsRegistered } from './live/go2rtc.mjs';
 import { sweepOldClips } from './clips/clips.mjs';
@@ -20,6 +20,7 @@ const port = Number(PORT);
 
 await initLog(DATA);
 const token = await loadToken(DATA, process.env.TOKEN);
+const code = await loadCode(DATA, process.env.CODE);
 const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE });
 keepStreamsRegistered(() => manager.list());
 sweepOldClips(DATA);
@@ -28,7 +29,7 @@ const isAuthorized = makeAuth(token);
 let hub = { broadcast: () => {} };
 const server = createServer([
   diagnosticsRoutes({ manager, isAuthorized, version: VERSION }),
-  pairRoutes({ port, token, hostOverride: GYM_HOST }),
+  pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   clipRoutes({ dataDir: DATA, isAuthorized }),

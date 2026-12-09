@@ -12,14 +12,13 @@ function button(label, onClick, { active = false } = {}) {
   return b;
 }
 
-/** actions: { getCameras, getCurrent, getPairOpen, onCamera(id), onLive(), onSound(), getSound(), onPair() } */
+/** actions: { getCameras, getCurrent, getPairOpen, onCamera(id), onLive(), onPair() } */
 export function initControls(actions) {
   const render = () => {
     const items = [];
     const cameras = actions.getCameras();
     if (cameras.length > 1) for (const c of cameras) items.push(button(c.name, () => actions.onCamera(c.id), { active: c.id === actions.getCurrent() }));
     items.push(button('Live', actions.onLive));
-    items.push(button(actions.getSound() ? 'Sound on' : 'Sound off', actions.onSound, { active: actions.getSound() }));
     items.push(button(actions.getPairOpen() ? 'Close' : 'Pair phone', actions.onPair, { active: actions.getPairOpen() }));
     items.push(button(document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen', toggleFullscreen));
     bar.replaceChildren(...items);

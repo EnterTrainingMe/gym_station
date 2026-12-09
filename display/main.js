@@ -1,5 +1,5 @@
 import { connect } from './realtime/connection.js';
-import { showLive, toggleSound, soundOn } from './live/liveView.js';
+import { showLive } from './live/liveView.js';
 import { renderHealth } from './live/cameraHealth.js';
 import { playClip } from './playback/clipPlayer.js';
 import { showMeasures, hideMeasures } from './measures/measuresPanel.js';
@@ -15,8 +15,6 @@ const controls = initControls({
   getPairOpen: () => setupVisible,
   onCamera: (id) => live(id),
   onLive: () => live(current ?? cameras[0]?.id ?? null),
-  getSound: soundOn,
-  onSound: () => { toggleSound(); controls.refresh(); },
   onPair: () => { dismissed = setupVisible; showPair = !setupVisible; render(); }, // Close also works on the automatic pairing screen
 });
 
