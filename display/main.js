@@ -4,12 +4,23 @@ import { renderHealth } from './live/cameraHealth.js';
 import { playClip } from './playback/clipPlayer.js';
 import { showMeasures, hideMeasures } from './measures/measuresPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
+import { initControls } from './controls/controlBar.js';
 
 const badge = document.getElementById('badge');
-let token = '', pair = null, cameras = [], current = null, phones = 0;
+let token = '', pair = null, cameras = [], current = null, phones = 0, showPair = false;
+
+const controls = initControls({
+  getCameras: () => cameras,
+  getCurrent: () => current,
+  getPairOpen: () => showPair,
+  onCamera: (id) => live(id),
+  onLive: () => live(current ?? cameras[0]?.id ?? null),
+  onPair: () => { showPair = !showPair; render(); },
+});
 
 function render() {
-  renderSetup({ pair, phones, cameraCount: cameras.length });
+  renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair });
+  controls?.refresh();
   renderHealth(cameras.find((c) => c.id === current));
 }
 function live(cameraId) { current = cameraId; hideMeasures(); if (cameraId) showLive(cameraId); setBadge(); render(); }

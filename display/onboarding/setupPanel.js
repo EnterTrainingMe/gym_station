@@ -1,8 +1,8 @@
 // Full-screen help while nobody can control the station: pairing QR (no phone connected) or "add a camera" (none yet).
 const el = document.getElementById('setup');
 
-export function renderSetup({ pair, phones, cameraCount }) {
-  const needPhone = phones === 0, needCamera = cameraCount === 0;
+export function renderSetup({ pair, phones, cameraCount, force = false }) {
+  const needPhone = force || phones === 0, needCamera = cameraCount === 0; // force = the user asked for the QR from the screen controls
   el.hidden = !(needPhone || needCamera);
   if (el.hidden) return;
   if (!pair || pair.error) {
