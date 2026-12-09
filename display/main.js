@@ -7,21 +7,21 @@ import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
 
 const badge = document.getElementById('badge');
-let token = '', pair = null, cameras = [], current = null, phones = 0, showPair = false;
+let token = '', pair = null, cameras = [], current = null, phones = 0, showPair = false, dismissed = false, setupVisible = false;
 
 const controls = initControls({
   getCameras: () => cameras,
   getCurrent: () => current,
-  getPairOpen: () => showPair,
+  getPairOpen: () => setupVisible,
   onCamera: (id) => live(id),
   onLive: () => live(current ?? cameras[0]?.id ?? null),
   getSound: soundOn,
   onSound: () => { toggleSound(); controls.refresh(); },
-  onPair: () => { showPair = !showPair; render(); },
+  onPair: () => { dismissed = setupVisible; showPair = !setupVisible; render(); }, // Close also works on the automatic pairing screen
 });
 
 function render() {
-  renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair });
+  setupVisible = renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair, dismissed });
   controls?.refresh();
   renderHealth(cameras.find((c) => c.id === current));
 }
@@ -45,7 +45,7 @@ await loadCameras();
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
 connect(token, (m) => {
-  if (m.type === 'status') { phones = m.phones; render(); }
+  if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }
   else if (m.type === 'camerasChanged') loadCameras();
   else if (m.type === 'recording') { if (m.on) live(m.cameraId); setBadge(m.on); }
   else if (m.type === 'live') live(m.cameraId);

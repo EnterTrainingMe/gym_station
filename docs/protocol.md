@@ -36,6 +36,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `DELETE /cameras/:id` | token | |
 | `GET /setup/scan` | token | `[{host}]`: RTSP (port 554) devices on the station's /24 |
 | `POST /setup/probe` | token | same body: `{ok:true}` or `{ok:false, code, message}` (always 200) |
+| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes}]` (kept 7 days; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /diagnostics` | token | camera status + last 80 log lines |
 | `GET /clips/:id.mp4` | token | |

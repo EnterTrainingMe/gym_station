@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readdir, rm, mkdir, writeFile, stat } from 'node:fs/promises';
+import { readdir, rm, mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { SEG, pickSegments } from '../buffer/segments.mjs';
 import { bufferDir } from '../buffer/ringBuffer.mjs';
@@ -9,7 +9,7 @@ import { log } from '../logging/log.mjs';
 
 const run = promisify(execFile);
 const PRE_S = 2;                 // pre-roll added before the tap
-const CLIP_TTL_MS = 2 * 86400e3; // phone downloads right away; keep 2 days
+const CLIP_TTL_MS = 7 * 86400e3; // the phone lists them later (Recordings), so keep a week
 
 export const clipPath = (dataDir, id) => `${dataDir}/clips/${id}.mp4`;
 
@@ -31,7 +31,24 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
     throw new StationError(code, 'could not cut the clip', 500);
   }
   await rm(list);
+  // Sidecar for the phone's Recordings list: which camera, when the set started/ended.
+  await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs }));
   return id;
+}
+
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes}]. Clips without a sidecar are skipped. */
+export async function listClips(dataDir, limit = 40) {
+  const dir = `${dataDir}/clips`, out = [];
+  for (const n of await readdir(dir).catch(() => [])) {
+    const m = /^([0-9a-f-]{36})\.json$/.exec(n);
+    if (!m) continue;
+    try {
+      const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
+      const mp4 = await stat(clipPath(dataDir, m[1]));
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size });
+    } catch { /* clip or sidecar gone/corrupt: not listed */ }
+  }
+  return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
 }
 
 export function sweepOldClips(dataDir) {
