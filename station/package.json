@@ -1,0 +1,7 @@
+{
+  "name": "gym-station",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/index.mjs", "test": "node --test \"src/**/*.test.mjs\"" },
+  "dependencies": { "ws": "^8.18.0" }
+}

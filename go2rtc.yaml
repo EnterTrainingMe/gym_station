@@ -1,0 +1,7 @@
+# Streams are registered at runtime by station/src/live from cameras.json.
+api:
+  listen: "127.0.0.1:1984"   # only the kiosk browser on the Pi can reach it
+rtsp:
+  listen: "127.0.0.1:8554"   # re-stream: the ring buffer reads here, one session per Tapo
+webrtc:
+  listen: ":8555"

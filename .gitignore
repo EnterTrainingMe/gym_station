@@ -1,0 +1,4 @@
+.env
+cameras.json
+node_modules/
+data/

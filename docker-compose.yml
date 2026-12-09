@@ -1,0 +1,14 @@
+services:
+  go2rtc:
+    image: alexxit/go2rtc
+    restart: unless-stopped
+    network_mode: host
+    volumes: ["./go2rtc.yaml:/config/go2rtc.yaml"]
+  station:
+    build: { context: ., dockerfile: station/Dockerfile }
+    restart: unless-stopped
+    network_mode: host # port = PORT (default 8080)
+    env_file: .env
+    environment: { CAMERAS_FILE: /config/cameras.json }
+    volumes: ["./cameras.json:/config/cameras.json:ro", "./data:/data"]
+    depends_on: [go2rtc]
