@@ -3,7 +3,7 @@ import { showLive } from './live/liveView.js';
 import { renderHealth } from './live/cameraHealth.js';
 import { playClip } from './playback/clipPlayer.js';
 import { showMeasures, hideMeasures } from './measures/measuresPanel.js';
-import { renderSetup } from './setup/setupPanel.js';
+import { renderSetup } from './onboarding/setupPanel.js';
 
 const badge = document.getElementById('badge');
 let token = '', pair = null, cameras = [], current = null, phones = 0;

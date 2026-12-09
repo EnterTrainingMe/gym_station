@@ -35,7 +35,7 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/realtime` | WebSocket hub (phone/display roles) + message handling ([protocol](docs/protocol.md)) |
 | `station/src/errors` `logging` `diagnostics` | error codes + redaction, jsonl log, `/ping` `/diagnostics` |
 | `station/src/http` | server, auth, JSON helpers, static display |
-| `display/live` `playback` `measures` `setup` `realtime` | the screen page, one folder per feature |
+| `display/live` `playback` `measures` `onboarding` `realtime` | the screen page, one folder per feature |
 
 Tests: `cd station && npm install && npm test`.
 
