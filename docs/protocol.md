@@ -16,6 +16,11 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | phone/display → station → all | `{type:"screen", layout:"single"\|"split", panes:[Pane]}` | what the Pi screen shows. 1 pane (`single`) or 2 side by side (`split`). The station validates, **keeps it** and replays it to every client that connects (a reloaded display, a second phone) |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
+Playing a recording: `{type:"playback", pane:0|1|null, action, value?}` (phone → station → display; `pane:null` = every recording on
+screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
+clip time in seconds). Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
+when they change (at most 4/s); the station relays and keeps the last one. `GET /clips/:id.mp4` serves byte ranges (needed to seek).
+
 `Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?, range?:{start,end}, measures?}`.
 A clip pane loops (the whole clip, or `range` in seconds = only the set) and draws its own `measures` chart under it, so two
 recordings can be compared side by side, or live next to the last set. Starting a set (`startSet`) switches the screen to that

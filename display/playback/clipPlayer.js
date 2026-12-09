@@ -1,15 +1,52 @@
 // A recording as a <video> (muted: the camera hears the screen's speakers). range = {start, end} in seconds of the clip:
-// loop only the set instead of the whole clip. The returned element is what the measures chart follows (currentTime).
-export function clipElement(pane, token) {
+// loop only the set instead of the whole clip. `video` is what the measures chart follows (currentTime).
+// Transport (docs/protocol.md `playback`): pause, rewind, seek and frame step, from the phone (or a click: pause).
+export function clipPlayer(pane, token) {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true;
   const range = pane.range;
   video.loop = !range;
+  const start = () => range?.start ?? 0;
+  const end = () => range?.end ?? (video.duration || 0);
+
+  // The clip's real frame duration and the time of the frame on screen, learnt from the frames as they are shown.
+  let frame = 1 / 15, shown = 0, last = null;
+  const deltas = [];
+  const onFrame = (_, m) => {
+    const d = last && (m.mediaTime - last.mediaTime) / (m.presentedFrames - last.presentedFrames);
+    if (!video.paused && d > 0.005 && d < 0.2) {
+      deltas.push(d);
+      if (deltas.length > 30) deltas.shift();
+      frame = [...deltas].sort((a, b) => a - b)[deltas.length >> 1];
+    }
+    last = m; shown = m.mediaTime;
+    video.requestVideoFrameCallback(onFrame);
+  };
+  video.requestVideoFrameCallback(onFrame);
+
+  const seek = (t) => { video.currentTime = Math.min(Math.max(t, start()), Math.max(start(), end() - frame / 2)); };
   if (range) {
     video.onloadedmetadata = () => { video.currentTime = range.start; };
-    video.ontimeupdate = () => { if (video.currentTime >= range.end) video.currentTime = range.start; };
+    video.ontimeupdate = () => { if (!video.paused && video.currentTime >= range.end) video.currentTime = range.start; };
   }
+  const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  video.onclick = toggle;
   video.src = `/clips/${encodeURIComponent(pane.clipId)}.mp4?token=${encodeURIComponent(token)}`;
   video.play().catch(() => {});
-  return video;
+
+  return {
+    video,
+    command({ action, value }) {
+      if (action === 'play') video.play().catch(() => {});
+      else if (action === 'pause') video.pause();
+      else if (action === 'seek') seek(value);
+      else if (action === 'skip') seek(video.currentTime + value);
+      else if (action === 'step') {
+        video.pause();
+        seek(shown + (value + 0.5) * frame); // the middle of the wanted frame, so rounding cannot land on a neighbour
+        shown = video.currentTime - frame / 2; // so two quick taps are two frames, before the new frame is shown
+      }
+    },
+    position: () => ({ t: Math.round(video.currentTime * 1000) / 1000, start: start(), end: end(), paused: video.paused }),
+  };
 }

@@ -1,7 +1,7 @@
 import { cutClip } from '../clips/clips.mjs';
 import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
-import { cleanScreen, cleanSetInfo, defaultScreen, withLive } from '../screen/screen.mjs';
+import { cleanPlayback, cleanPlayhead, cleanScreen, cleanSetInfo, defaultScreen, withLive } from '../screen/screen.mjs';
 
 // See docs/protocol.md. Every message that concerns a camera carries cameraId. Failures carry a `code` (errors.mjs).
 
@@ -9,19 +9,31 @@ export function makeHandler(dataDir, manager) {
   const startedAt = new Map(); // cameraId -> epoch ms of startSet
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
+  let playhead = []; // where each recording on screen is, as the display last said
   const ids = () => manager.list().map((c) => c.id);
   // A camera added later, or removed while a pane shows it, must not leave the screen empty or pointing at nothing.
   const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids()[0]));
 
   /** What a newly connected client must know at once (the display after a reload, a second phone). */
-  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : [])];
+  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : [])];
 
   async function handle(msg, all) {
     if (msg.type === 'screen') {
       const next = cleanScreen(msg, ids());
       if (!next) return all({ type: 'error', code: 'UNKNOWN', error: 'invalid screen' });
       chosen = next;
+      playhead = [];
       return all({ type: 'screen', ...screen() });
+    }
+    if (msg.type === 'playback') {
+      const command = cleanPlayback(msg);
+      return command && all({ type: 'playback', ...command });
+    }
+    if (msg.type === 'playhead') {
+      const panes = cleanPlayhead(msg);
+      if (!panes) return;
+      playhead = panes;
+      return all({ type: 'playhead', panes });
     }
     if (msg.type === 'setInfo') {
       setInfo = cleanSetInfo(msg.info);

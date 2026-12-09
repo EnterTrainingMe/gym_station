@@ -42,3 +42,21 @@ export function withLive(screen, cameraId) {
   if (screen.panes.some((p) => p.kind === 'live' && p.cameraId === cameraId)) return screen;
   return { layout: 'single', panes: [{ kind: 'live', cameraId }] };
 }
+
+const ACTIONS = ['play', 'pause', 'step', 'skip', 'seek']; // step = frames, skip = seconds from here, seek = clip time
+
+/** Phone message -> a clean playback command, or null. pane null = every recording on screen (compare in step). */
+export function cleanPlayback(m) {
+  const pane = m.pane === 0 || m.pane === 1 ? m.pane : null;
+  if (!ACTIONS.includes(m.action)) return null;
+  if (m.action === 'play' || m.action === 'pause') return { pane, action: m.action };
+  return num(m.value) === undefined ? null : { pane, action: m.action, value: m.value };
+}
+
+/** Display message -> where each recording is, or null. */
+export function cleanPlayhead(m) {
+  if (!Array.isArray(m.panes)) return null;
+  return m.panes.slice(0, MAX_PANES)
+    .filter((p) => (p?.pane === 0 || p?.pane === 1) && [p.t, p.start, p.end].every(Number.isFinite))
+    .map((p) => ({ pane: p.pane, t: p.t, start: p.start, end: p.end, paused: p.paused === true }));
+}

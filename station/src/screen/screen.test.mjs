@@ -52,3 +52,21 @@ test('handler: the screen is stored, broadcast and replayed to a new client; a r
   await handle({ type: 'screen', panes: [{ kind: 'live', cameraId: 'nope' }] }, (m) => sent.push(m));
   assert.equal(sent.at(-1).type, 'error');
 });
+
+test('playback commands are relayed clean, the playhead is replayed to a late phone', async () => {
+  const handle = makeHandler('/tmp', { list: () => [{ id: 'a' }] });
+  const sent = [];
+  const all = (m) => sent.push(m);
+  await handle({ type: 'playback', pane: 0, action: 'step', value: -1, junk: 1 }, all);
+  assert.deepEqual(sent.at(-1), { type: 'playback', pane: 0, action: 'step', value: -1 });
+  await handle({ type: 'playback', action: 'pause' }, all);
+  assert.deepEqual(sent.at(-1), { type: 'playback', pane: null, action: 'pause' });
+  const n = sent.length;
+  await handle({ type: 'playback', action: 'seek' }, all); // no value
+  await handle({ type: 'playback', action: 'format' }, all);
+  assert.equal(sent.length, n);
+  await handle({ type: 'playhead', panes: [{ pane: 1, t: 2, start: 0, end: 5, paused: true }, { pane: 7 }] }, all);
+  assert.deepEqual(handle.snapshot().at(-1).panes, [{ pane: 1, t: 2, start: 0, end: 5, paused: true }]);
+  await handle({ type: 'screen', panes: [{ kind: 'live', cameraId: 'a' }] }, all);
+  assert.equal(handle.snapshot().length, 1); // a new screen forgets the old positions
+});
