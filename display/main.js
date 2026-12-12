@@ -44,6 +44,7 @@ setInterval(loadCameras, 10_000); // keeps camera health fresh
 link = connect(token, (m) => {
   if (m.type === 'hello') { if (boot && m.boot !== boot) location.reload(); boot = m.boot; }
   else if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }
+  else if (m.type === 'refresh') location.reload();
   else if (m.type === 'camerasChanged') loadCameras();
   else if (m.type === 'recording') { m.on ? recording.add(m.cameraId) : recording.delete(m.cameraId); markRecording(recording); }
   else if (m.type === 'screen') { screen = m; render(); }

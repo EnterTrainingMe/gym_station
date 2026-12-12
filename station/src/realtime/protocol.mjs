@@ -15,7 +15,7 @@ export function makeHandler(dataDir, manager) {
   const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids()[0]));
 
   /** What a newly connected client must know at once (the display after a reload, a second phone). */
-  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : [])];
+  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : []), ...[...startedAt.keys()].map((cameraId) => ({ type: 'recording', cameraId, on: true }))];
 
   async function handle(msg, all) {
     if (msg.type === 'screen') {
@@ -35,6 +35,8 @@ export function makeHandler(dataDir, manager) {
       playhead = panes;
       return all({ type: 'playhead', panes });
     }
+    // A frozen live view: the screen page reloads and gets the snapshot back.
+    if (msg.type === 'refresh') return all({ type: 'refresh' });
     if (msg.type === 'setInfo') {
       setInfo = cleanSetInfo(msg.info);
       return all({ type: 'setInfo', info: setInfo });

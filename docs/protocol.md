@@ -69,3 +69,5 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
 `DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.
+
+`{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.
