@@ -1,5 +1,5 @@
-// The current set, like on a watch: exercise, set n/N, weight x reps, a rest countdown, and the coach's hint
-// (JpecTrainer's cue on the previous set). info = {exercise, set?, weight?, reps?, restEndsAt?, hint?} or null.
+// The current set, like the Apple Watch app: a rest countdown while resting, otherwise the set to do (a hold counts up),
+// and what comes next. info = docs/protocol.md `setInfo`, or null.
 const el = document.getElementById('setinfo');
 let timer = 0;
 
@@ -7,21 +7,34 @@ const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 
 export function renderSetInfo(info) {
   clearInterval(timer);
-  if (!info) { el.hidden = true; return; }
-  el.hidden = false;
-  const load = [info.weight, info.reps].filter(Boolean).join(' × ');
-  el.innerHTML = `<div class="row"><b class="ex"></b><span class="set"></span><span class="load"></span><span class="rest"></span></div><div class="hint"></div>`;
-  el.querySelector('.ex').textContent = info.exercise;
-  el.querySelector('.set').textContent = info.set ?? '';
-  el.querySelector('.load').textContent = load;
-  const hint = el.querySelector('.hint');
-  hint.textContent = info.hint ? `💡 ${info.hint}` : '';
-  hint.hidden = !info.hint;
-  const rest = el.querySelector('.rest');
+  el.hidden = !info;
+  document.body.classList.toggle('has-set', !!info);
+  if (!info) return;
+  el.innerHTML = '<div class="ex"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
+    + '<div class="load"></div><div class="meta"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
+  const $ = (c) => el.querySelector(c);
+  const put = (c, text) => { $(c).textContent = text ?? ''; $(c).hidden = !text; };
+  put('.ex', info.exercise);
+  put('.hint', info.hint && `💡 ${info.hint}`);
+  const load = [info.reps, info.weight].filter(Boolean).join(' @ ');
   const tick = () => {
-    const left = ((info.restEndsAt ?? 0) - Date.now()) / 1000;
-    rest.textContent = left > 0 ? `Rest ${fmt(left)}` : '';
-    if (left <= 0) clearInterval(timer);
+    const resting = (info.restEndsAt ?? 0) > Date.now();
+    const holding = !resting && info.holdStartedAt;
+    put('.title', resting ? 'Rest' : info.set && `Set ${info.set}`);
+    if (holding) {
+      const held = (Date.now() - info.holdStartedAt) / 1000;
+      put('.big', fmt(Math.max(0, held)));
+      $('.big').classList.toggle('done', !!info.holdS && held >= info.holdS);
+    } else put('.big', resting ? fmt(Math.ceil((info.restEndsAt - Date.now()) / 1000)) : info.reps);
+    $('.bar').hidden = !(resting && info.restS);
+    if (resting && info.restS) $('.bar div').style.width = `${Math.min(100, (info.restEndsAt - Date.now()) / info.restS / 10)}%`;
+    put('.load', resting ? '' : holding ? info.holdS && `/ ${fmt(info.holdS)}` : info.weight);
+    put('.meta', !resting && info.rpe ? `RPE ${info.rpe}` : '');
+    // While resting the phone has already moved on: the set "next" is the one after the rest.
+    $('.next small').textContent = 'NEXT';
+    $('.next span').textContent = resting ? `${info.exercise} ${load}` : (info.next ?? 'Last set');
+    if (!resting && !holding) clearInterval(timer);
   };
-  if (info.restEndsAt) { tick(); timer = setInterval(tick, 500); }
+  if (info.restEndsAt || info.holdStartedAt) timer = setInterval(tick, 250);
+  tick();
 }

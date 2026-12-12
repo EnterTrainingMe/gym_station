@@ -5,24 +5,27 @@ import { makeHandler } from '../realtime/protocol.mjs';
 
 const CLIP = '11111111-1111-1111-1111-111111111111', CLIP2 = '22222222-2222-2222-2222-222222222222';
 
-test('cleanScreen: one live pane, or two clips side by side', () => {
-  assert.deepEqual(cleanScreen({ layout: 'single', panes: [{ kind: 'live', cameraId: 'a' }] }, ['a']), { layout: 'single', panes: [{ kind: 'live', cameraId: 'a' }] });
-  const two = cleanScreen({ layout: 'split', panes: [{ kind: 'clip', clipId: CLIP }, { kind: 'clip', clipId: CLIP2, range: { start: 1, end: 5 } }] }, []);
-  assert.equal(two.layout, 'split');
-  assert.equal(two.panes.length, 2);
-  assert.deepEqual(two.panes[1].range, { start: 1, end: 5 });
+test('cleanScreen: up to four panes, live or recordings', () => {
+  const live = { kind: 'live', cameraId: 'a' }, clip = { kind: 'clip', clipId: CLIP };
+  assert.deepEqual(cleanScreen({ panes: [live] }, ['a']), { panes: [live] });
+  assert.equal(cleanScreen({ panes: Array(4).fill(live) }, ['a']).panes.length, 4);
+  assert.deepEqual(cleanScreen({ panes: [clip, { kind: 'clip', clipId: CLIP2, junk: 1 }] }, []).panes[1], { kind: 'clip', clipId: CLIP2 });
 });
 
 test('cleanScreen refuses unknown cameras, bad clip ids, empty and too many panes', () => {
   assert.equal(cleanScreen({ panes: [{ kind: 'live', cameraId: 'zzz' }] }, ['a']), null);
   assert.equal(cleanScreen({ panes: [{ kind: 'clip', clipId: '../../etc/passwd' }] }, []), null);
   assert.equal(cleanScreen({ panes: [] }, []), null);
-  assert.equal(cleanScreen({ layout: 'split', panes: Array(3).fill({ kind: 'live', cameraId: 'a' }) }, ['a']), null);
+  assert.equal(cleanScreen({ panes: Array(5).fill({ kind: 'live', cameraId: 'a' }) }, ['a']), null);
   assert.equal(cleanScreen({ panes: [{ kind: 'script' }] }, []), null);
 });
 
-test('split with one pane stays single', () => {
-  assert.equal(cleanScreen({ layout: 'split', panes: [{ kind: 'live', cameraId: 'a' }] }, ['a']).layout, 'single');
+test('the live window needs a recording and a known camera; only known layers hide', () => {
+  const panes = [{ kind: 'clip', clipId: CLIP }];
+  const s = cleanScreen({ panes, pip: 'a', hide: ['pose', 'x'] }, ['a']);
+  assert.deepEqual([s.pip, s.hide], ['a', ['pose']]);
+  assert.equal(cleanScreen({ panes, pip: 'zzz' }, ['a']).pip, undefined);
+  assert.equal(cleanScreen({ panes: [{ kind: 'live', cameraId: 'a' }], pip: 'a' }, ['a']).pip, undefined);
 });
 
 test('cleanSetInfo trims, caps and needs an exercise', () => {
@@ -32,7 +35,7 @@ test('cleanSetInfo trims, caps and needs an exercise', () => {
 });
 
 test('withLive: starting a set switches to that camera unless it is already on screen', () => {
-  const s = { layout: 'split', panes: [{ kind: 'live', cameraId: 'a' }, { kind: 'clip', clipId: CLIP }] };
+  const s = { panes: [{ kind: 'live', cameraId: 'a' }, { kind: 'clip', clipId: CLIP }] };
   assert.equal(withLive(s, 'a'), s);
   assert.deepEqual(withLive(s, 'b'), defaultScreen('b'));
 });
@@ -41,8 +44,8 @@ test('handler: the screen is stored, broadcast and replayed to a new client; a r
   let cams = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
   const handle = makeHandler('/tmp', { list: () => cams, statusOf: async () => ({ status: 'online' }) });
   const sent = [];
-  assert.deepEqual(handle.snapshot()[0], { type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: 'a' }] }); // default
-  await handle({ type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: 'b' }] }, (m) => sent.push(m));
+  assert.deepEqual(handle.snapshot()[0], { type: 'screen', panes: [{ kind: 'live', cameraId: 'a' }] }); // default
+  await handle({ type: 'screen', panes: [{ kind: 'live', cameraId: 'b' }] }, (m) => sent.push(m));
   assert.equal(sent[0].panes[0].cameraId, 'b');
   assert.equal(handle.snapshot()[0].panes[0].cameraId, 'b');
   cams = [{ id: 'a', name: 'A' }]; // b was removed
@@ -65,8 +68,15 @@ test('playback commands are relayed clean, the playhead is replayed to a late ph
   await handle({ type: 'playback', action: 'seek' }, all); // no value
   await handle({ type: 'playback', action: 'format' }, all);
   assert.equal(sent.length, n);
-  await handle({ type: 'playhead', panes: [{ pane: 1, t: 2, start: 0, end: 5, paused: true }, { pane: 7 }] }, all);
+  await handle({ type: 'playhead', panes: [{ pane: 1, t: 2, start: 0, end: 5, paused: true }, { pane: 7, t: 1, start: 0, end: 2 }] }, all);
   assert.deepEqual(handle.snapshot().at(-1).panes, [{ pane: 1, t: 2, start: 0, end: 5, paused: true }]);
   await handle({ type: 'screen', panes: [{ kind: 'live', cameraId: 'a' }] }, all);
   assert.equal(handle.snapshot().length, 1); // a new screen forgets the old positions
+});
+
+test('set info keeps what the watch-like panel shows', () => {
+  const info = { exercise: 'Plank', set: '1/3', reps: '00:30', next: 'Squat 5@100kg', restS: 90, holdStartedAt: 1000, holdS: 30, rpe: '8' };
+  const out = cleanSetInfo({ ...info, junk: 1 });
+  for (const [k, v] of Object.entries(info)) assert.equal(out[k], v, k);
+  assert.equal(out.junk, undefined);
 });

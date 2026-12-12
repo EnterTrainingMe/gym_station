@@ -12,27 +12,30 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"clipFailed", cameraId, code, error}` | `code` from the table below |
 | station → all | `{type:"error", cameraId?, code, error}` | e.g. `startSet` refused because the camera is offline (real reason, not a timeout) |
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
+| station → client | `{type:"hello", boot}` | first message; a display that sees a new `boot` (station redeployed) reloads its page |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
-| phone/display → station → all | `{type:"screen", layout:"single"\|"split", panes:[Pane]}` | what the Pi screen shows. 1 pane (`single`) or 2 side by side (`split`). The station validates, **keeps it** and replays it to every client that connects (a reloaded display, a second phone) |
+| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings. The station validates, **keeps it** and replays it to every client that connects |
+| station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
-Playing a recording: `{type:"playback", pane:0|1|null, action, value?}` (phone → station → display; `pane:null` = every recording on
+Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
 screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
 clip time in seconds). Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
 when they change (at most 4/s); the station relays and keeps the last one. `GET /clips/:id.mp4` serves byte ranges (needed to seek).
 
-`Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?, range?:{start,end}, measures?}`.
-A clip pane loops (the whole clip, or `range` in seconds = only the set) and draws its own `measures` chart under it, so two
-recordings can be compared side by side, or live next to the last set. Starting a set (`startSet`) switches the screen to that
-camera's live view unless it is already shown. If a camera disappears the screen falls back to the first camera, live.
+`Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?}`. A clip pane loops and draws its own
+overlay, so recordings can be compared side by side. Starting a set (`startSet`) switches the screen to that camera's live
+view unless it is already shown. If a camera disappears the screen falls back to the first camera, live.
 
-`info` = `{exercise, set?:"2/4", weight?:"100 kg", reps?:"5", restEndsAt?:<epoch ms>, hint?}`: the display counts the rest
-down itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
+`info` = `{exercise, set?:"2/4", weight?:"100 kg", reps?:"5", rpe?, next?:"Squat 5@100kg", restEndsAt?:<epoch ms>, restS?, holdStartedAt?:<epoch ms>, holdS?, hint?}`:
+what the Apple Watch app shows, in a column beside the video. The display counts the rest (and a hold) itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
 trimmed and capped by the station (`hint` 300 chars).
 
-`measures` = `{ summary?: {reps, meanVelocity, peakVelocity}, series: [{t, v}], unit? }` (t seconds from clip start, v in `unit`, default `m/s`; bodyweight movements have no bar scale, so they use `torso/s`: hip speed in torso lengths per second).
-`t` is on the timeline of the clip the **station** holds (the phone adds its trim offset), so the phone never re-uploads
-the trimmed video. The phone converts its analysis output into this shape; the display knows nothing about the analysis code.
+**Overlay** (what the phone measured on a clip, `PUT /clips/:id/overlay`) = `{range?:{start,end}, measures?, pose?}`, every time on
+the timeline of the clip the **station** holds (the phone adds its trim offset, so the trimmed video is never re-uploaded).
+`range` = the set inside the clip (the screen loops it). `measures` = `{summary?:{reps, meanVelocity, peakVelocity},
+series:[{t, v}], unit?}` (default `m/s`; bodyweight movements use `torso/s`). `pose` = `[[t, x1,y1 .. x12,y12]]`, 0..1 of the
+frame, `null` when unseen; joints: shoulders, elbows, wrists, hips, knees, ankles (left then right).
 
 `GET /cameras?token=` → `[{id, name}]` (RTSP credentials are never exposed).
 
@@ -56,6 +59,8 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /diagnostics` | token | camera status + last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
+| `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB) |
+| `GET /clips/:id.jpg` | token | 320 px thumbnail (made at the cut, or on first request) |
 
 ## Error codes
 

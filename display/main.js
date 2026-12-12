@@ -1,12 +1,12 @@
 import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
-import { renderScreen, markRecording, currentCamera, playback, playheads } from './screen/screenView.js';
+import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
 
 let token = '', pair = null, cameras = [], phones = 0, showPair = false, dismissed = false, setupVisible = false;
-let screen = null, link = null;
+let screen = null, link = null, boot = null;
 const recording = new Set();
 
 const cameraName = (id) => cameras.find((c) => c.id === id)?.name ?? id ?? '';
@@ -16,8 +16,8 @@ const controls = initControls({
   getCameras: () => cameras,
   getCurrent: currentCamera,
   getPairOpen: () => setupVisible,
-  onCamera: (id) => send({ type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: id }] }),
-  onLive: () => send({ type: 'screen', layout: 'single', panes: [{ kind: 'live', cameraId: currentCamera() ?? cameras[0]?.id }] }),
+  onCamera: (id) => send({ type: 'screen', panes: [{ kind: 'live', cameraId: id }] }),
+  onLive: () => send({ type: 'screen', panes: [{ kind: 'live', cameraId: currentCamera() ?? cameras[0]?.id }] }),
   onPair: () => { dismissed = setupVisible; showPair = !setupVisible; render(); }, // Close also works on the automatic pairing screen
 });
 
@@ -42,12 +42,14 @@ await loadCameras();
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
 link = connect(token, (m) => {
-  if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }
+  if (m.type === 'hello') { if (boot && m.boot !== boot) location.reload(); boot = m.boot; }
+  else if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }
   else if (m.type === 'camerasChanged') loadCameras();
   else if (m.type === 'recording') { m.on ? recording.add(m.cameraId) : recording.delete(m.cameraId); markRecording(recording); }
   else if (m.type === 'screen') { screen = m; render(); }
   else if (m.type === 'setInfo') renderSetInfo(m.info);
   else if (m.type === 'playback') playback(m);
+  else if (m.type === 'overlay') reloadOverlay(m.clipId);
 }, undefined, 'display');
 
 // Tell the phone where the recordings are (only when it changes), for its slider and play/pause button.

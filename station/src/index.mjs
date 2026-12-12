@@ -32,10 +32,11 @@ const server = createServer([
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
-  clipRoutes({ dataDir: DATA, isAuthorized }),
+  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }) }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
 const handler = makeHandler(DATA, manager);
-hub = attachHub(server, isAuthorized, handler, handler.snapshot);
+const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
+hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot()]);
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));
 process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { message: e?.message, stack: e?.stack }));

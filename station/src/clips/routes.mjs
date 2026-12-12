@@ -1,18 +1,47 @@
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { json } from '../http/respond.mjs';
-import { clipPath, listClips, deleteClip } from './clips.mjs';
+import { json, readJson } from '../http/respond.mjs';
+import { clipPath, listClips, deleteClip, thumbnail, overlayPath } from './clips.mjs';
 
-export const clipRoutes = ({ dataDir, isAuthorized }) => async (req, res, u) => {
+export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
     return json(res, 200, await listClips(dataDir)), true;
   }
   const m = /^\/clips\/([0-9a-f-]{36})\.mp4$/.exec(u.pathname);
   const del = /^\/clips\/([0-9a-f-]{36})$/.exec(u.pathname);
-  if (!m && !del) return false;
+  const jpg = /^\/clips\/([0-9a-f-]{36})\.jpg$/.exec(u.pathname);
+  const over = /^\/clips\/([0-9a-f-]{36})\/overlay$/.exec(u.pathname);
+  if (!m && !del && !jpg && !over) return false;
   if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  if (over) {
+    const id = over[1];
+    const gone = () => json(res, 404, { code: 'NO_FOOTAGE', message: 'clip not found (expired?)' });
+    if (req.method === 'PUT') {
+      const body = await readJson(req, 1024 * 1024);
+      if (!(await stat(clipPath(dataDir, id)).catch(() => null))) return gone(), true;
+      await writeFile(overlayPath(dataDir, id), JSON.stringify(body));
+      onOverlay(id);
+      return json(res, 200, { ok: true }), true;
+    }
+    try {
+      const file = overlayPath(dataDir, id);
+      const { size } = await stat(file);
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': size, 'cache-control': 'no-store' });
+      createReadStream(file).pipe(res);
+    } catch { gone(); }
+    return true;
+  }
   if (del && req.method === 'DELETE') return json(res, 200, { ok: true, existed: await deleteClip(dataDir, del[1]) }), true;
+  if (jpg) {
+    try {
+      const file = await thumbnail(dataDir, jpg[1]);
+      const { size } = await stat(file);
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': size, 'cache-control': 'max-age=86400' });
+      createReadStream(file).pipe(res);
+    } catch { json(res, 404, { code: 'NO_FOOTAGE', message: 'clip not found (expired?)' }); }
+    return true;
+  }
   if (!m) return false;
   const f = clipPath(dataDir, m[1]);
   try {

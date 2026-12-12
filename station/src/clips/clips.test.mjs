@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { listClips } from './clips.mjs';
+import { listClips, thumbnail } from './clips.mjs';
 
 test('listClips: newest first, skips clips without a sidecar', async () => {
   const dir = await mkdtemp(`${tmpdir()}/clips-`);
@@ -50,4 +50,14 @@ test('deleteClip removes the mp4 and its sidecar, and is idempotent', async () =
   assert.equal(await deleteClip(dir, id), true);
   assert.deepEqual(await ls(`${dir}/clips`), []);
   assert.equal(await deleteClip(dir, id), false);
+});
+
+test('deleteClip removes the thumbnail with the clip', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/clips-`);
+  await mkdir(`${dir}/clips`);
+  const id = '00000000-0000-0000-0000-000000000009';
+  for (const ext of ['mp4', 'json', 'jpg', 'overlay.json']) await writeFile(`${dir}/clips/${id}.${ext}`, 'x');
+  assert.equal(await thumbnail(dir, id), `${dir}/clips/${id}.jpg`); // already there: ffmpeg is not run
+  assert.equal(await deleteClip(dir, id), true);
+  assert.deepEqual(await readdir(`${dir}/clips`), []);
 });

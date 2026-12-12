@@ -12,6 +12,19 @@ const PRE_S = 2;                 // pre-roll added before the tap
 const CLIP_TTL_MS = Number(process.env.CLIP_TTL_HOURS ?? 24) * 3600e3; // clips are pulled to the phone right away: keep one day
 
 export const clipPath = (dataDir, id) => `${dataDir}/clips/${id}.mp4`;
+export const thumbPath = (dataDir, id) => `${dataDir}/clips/${id}.jpg`;
+// What the phone measured on the clip (skeleton, speed curve): drawn by the display. Not `<id>.json`, the listing sidecar.
+export const overlayPath = (dataDir, id) => `${dataDir}/clips/${id}.overlay.json`;
+
+/** The clip's thumbnail, made on first use. A frame just after the 2 s pre-roll (the start for a shorter clip). */
+export async function thumbnail(dataDir, id) {
+  const out = thumbPath(dataDir, id);
+  for (const at of [PRE_S, 0]) {
+    if (await stat(out).then((s) => s.size > 0, () => false)) break;
+    await run('ffmpeg', ['-y', '-ss', String(at), '-i', clipPath(dataDir, id), '-frames:v', '1', '-vf', 'scale=320:-2', out]);
+  }
+  return out;
+}
 
 // Waits for the segment holding `to` to close, then concat + trim (copy => keyframe-aligned).
 export async function cutClip(dataDir, cameraId, fromMs, toMs) {
@@ -31,6 +44,7 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
     throw new StationError(code, 'could not cut the clip', 500);
   }
   await rm(list);
+  await thumbnail(dataDir, id).catch((e) => log('warn', 'thumbnail_failed', { cameraId, message: redact(e.message) }));
   // Sidecar for the phone's Recordings list: which camera, when the set started/ended.
   await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs }));
   return id;
@@ -41,6 +55,8 @@ export async function deleteClip(dataDir, id) {
   const gone = await stat(clipPath(dataDir, id)).then(() => true, () => false);
   await rm(clipPath(dataDir, id), { force: true });
   await rm(`${dataDir}/clips/${id}.json`, { force: true });
+  await rm(thumbPath(dataDir, id), { force: true });
+  await rm(overlayPath(dataDir, id), { force: true });
   return gone;
 }
 

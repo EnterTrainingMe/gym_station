@@ -1,8 +1,8 @@
 import { liveElement } from '../live/liveView.js';
 import { clipPlayer } from '../playback/clipPlayer.js';
-import { drawMeasures } from '../measures/measuresPanel.js';
+import { attachOverlay } from '../overlay/clipOverlay.js';
 
-// The screen = 1 or 2 panes (docs/protocol.md `screen`). A pane that did not change is left alone (a live player must
+// The screen = 1 to 4 panes (docs/protocol.md `screen`). A pane that did not change is left alone (a live player must
 // not reload because the OTHER pane changed); a changed one is rebuilt.
 const root = document.getElementById('screen');
 let shown = []; // [{key, el, stop, cameraId}]
@@ -16,26 +16,30 @@ function build(pane, ctx) {
   badge.className = 'badge';
   badge.textContent = pane.kind === 'live' ? ctx.cameraName(pane.cameraId) : (pane.label ?? ctx.cameraName(pane.cameraId) ?? '');
   el.append(badge);
-  let stop = () => {}, player = null;
+  let player = null, overlay = null;
   if (pane.kind === 'live') el.append(liveElement(pane.cameraId));
   else {
     player = clipPlayer(pane, ctx.token);
-    const { video } = player;
-    el.append(video);
-    if (pane.measures) {
-      const box = document.createElement('div');
-      box.className = 'chart';
-      box.innerHTML = '<div class="summary"></div><canvas></canvas>';
-      el.append(box);
-      stop = drawMeasures(box, pane.measures, video);
-    }
+    el.append(player.video);
+    overlay = attachOverlay(el, pane.clipId, player, ctx.token);
   }
-  return { key: keyOf(pane), el, stop, cameraId: pane.cameraId, kind: pane.kind, player };
+  return { key: keyOf(pane), el, stop: () => overlay?.stop(), cameraId: pane.cameraId, clipId: pane.clipId, kind: pane.kind, player, overlay };
+}
+
+// The small live window over the recordings; rebuilt only when its camera changes (an iframe reconnects when moved).
+const pip = document.getElementById('pip');
+function renderPip(cameraId) {
+  if (pip.dataset.camera === (cameraId ?? '')) return;
+  pip.dataset.camera = cameraId ?? '';
+  pip.replaceChildren(...(cameraId ? [liveElement(cameraId)] : []));
+  pip.hidden = !cameraId;
 }
 
 /** ctx: {token, cameraName(id)}. */
 export function renderScreen(screen, ctx) {
-  root.className = screen.layout;
+  root.dataset.n = screen.panes.length;
+  for (const layer of ['pose', 'speed']) document.body.classList.toggle(`no-${layer}`, !!screen.hide?.includes(layer));
+  renderPip(screen.pip);
   const next = screen.panes.map((p) => {
     const same = shown.find((s) => s.key === keyOf(p));
     return same ?? build(p, ctx);
@@ -61,3 +65,8 @@ export function playback(command) {
 
 /** Where each recording on screen is (nothing for live panes). */
 export const playheads = () => shown.flatMap((s, i) => (s.player ? [{ pane: i, ...s.player.position() }] : []));
+
+/** The phone measured a clip: draw it on the pane(s) showing it. */
+export function reloadOverlay(clipId) {
+  for (const s of shown) if (s.clipId === clipId) s.overlay?.reload();
+}

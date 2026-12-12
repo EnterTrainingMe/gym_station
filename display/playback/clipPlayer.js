@@ -4,8 +4,8 @@
 export function clipPlayer(pane, token) {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true;
-  const range = pane.range;
-  video.loop = !range;
+  let range = null; // the set inside the clip, told by the overlay
+  video.loop = true;
   const start = () => range?.start ?? 0;
   const end = () => range?.end ?? (video.duration || 0);
 
@@ -25,10 +25,9 @@ export function clipPlayer(pane, token) {
   video.requestVideoFrameCallback(onFrame);
 
   const seek = (t) => { video.currentTime = Math.min(Math.max(t, start()), Math.max(start(), end() - frame / 2)); };
-  if (range) {
-    video.onloadedmetadata = () => { video.currentTime = range.start; };
-    video.ontimeupdate = () => { if (!video.paused && video.currentTime >= range.end) video.currentTime = range.start; };
-  }
+  const toRange = () => { if (range && (video.currentTime < range.start - 0.05 || video.currentTime >= range.end)) video.currentTime = range.start; };
+  video.onloadedmetadata = toRange;
+  video.ontimeupdate = () => { if (!video.paused) toRange(); };
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   video.onclick = toggle;
   video.src = `/clips/${encodeURIComponent(pane.clipId)}.mp4?token=${encodeURIComponent(token)}`;
@@ -36,6 +35,11 @@ export function clipPlayer(pane, token) {
 
   return {
     video,
+    setRange(r) {
+      range = Number.isFinite(r?.start) && Number.isFinite(r?.end) && r.end > r.start ? r : null;
+      video.loop = !range;
+      if (video.readyState) toRange();
+    },
     command({ action, value }) {
       if (action === 'play') video.play().catch(() => {});
       else if (action === 'pause') video.pause();
