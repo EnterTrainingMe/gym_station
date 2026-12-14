@@ -39,7 +39,7 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/http` | server, auth, JSON helpers, static display |
 | `display/live` `playback` `measures` `onboarding` `realtime` | the screen page, one folder per feature |
 
-Tests: `cd station && npm install && npm test`.
+Tests: `cd station && npm install && npm test`. Rep counting data and evaluation: [ml/README.md](ml/README.md).
 
 ## Security
 The token (data/token) is the only secret on the LAN. It is shown only as a QR on the Pi's own screen (`/pair/info`
