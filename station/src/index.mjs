@@ -11,10 +11,12 @@ import { setupRoutes } from './setup/routes.mjs';
 import { pairRoutes } from './pairing/routes.mjs';
 import { diagnosticsRoutes } from './diagnostics/routes.mjs';
 import { clipRoutes } from './clips/routes.mjs';
+import { createUpdates } from './update/updates.mjs';
+import { updateRoutes } from './update/routes.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 
-const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = '0.1.0',
+const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = 'dev',
   DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
 const port = Number(PORT);
 
@@ -27,15 +29,18 @@ scheduleClipSweep(DATA);
 
 const isAuthorized = makeAuth(token);
 let hub = { broadcast: () => {} };
+const handler = makeHandler(DATA, manager);
+const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
+updates.start();
 const server = createServer([
   diagnosticsRoutes({ manager, isAuthorized, version: VERSION }),
+  updateRoutes({ updates, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }) }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
-const handler = makeHandler(DATA, manager);
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
 hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot()]);
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));

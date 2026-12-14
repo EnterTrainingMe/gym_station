@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 
 // The display is served from "/", the API owns these prefixes: a display folder with the same name would be shadowed
 // (a /setup/setupPanel.js request got a 401 on the Pi and the screen stayed black).
-const API_PREFIXES = ['setup', 'cameras', 'clips', 'pair', 'ping', 'diagnostics', 'ws'];
+const API_PREFIXES = ['setup', 'cameras', 'clips', 'pair', 'ping', 'diagnostics', 'update', 'ws'];
 
 test('no display file or folder shares a name with an API route', () => {
   const display = new URL('../../../display/', import.meta.url);

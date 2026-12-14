@@ -46,6 +46,8 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | Route | Auth | |
 |---|---|---|
 | `GET /ping` | none | `{name:"gym-station", version, cameras}`: lets the phone tell "station unreachable" from "wrong token" |
+| `GET /update` | token | `{current, latest, available, requested, state}`; `state` = `{state: installing|ok|failed, version, at}` |
+| `POST /update` | token | ask the Pi's updater for the latest release; `409 NO_UPDATE` / `UPDATE_BUSY` (a set is recording) |
 | `GET /pair/info` | loopback only | `{host, port, token, url, svg}`; `url` = `gymstation://pair?host=&port=&token=` (the QR) |
 | `GET /cameras` | token | `[{id, name, status: online|connecting|offline, error?: {code, message}}]` |
 | `POST /cameras` | token | `{name, host, user, password, port?, path?}`: probes first, `422 {code}` on failure, `201 {id, name}` |
@@ -67,7 +69,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 `CAMERA_UNREACHABLE` (nothing at that IP/port), `CAMERA_AUTH_FAILED` (camera account wrong), `CAMERA_STREAM_NOT_FOUND`
 (path), `CAMERA_TIMEOUT`, `STREAM_NOT_BUFFERING` (camera ok, station not recording), `FFMPEG_MISSING`, `NO_FOOTAGE`
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
-`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
+`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.
 
 `{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.

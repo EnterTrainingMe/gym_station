@@ -5,4 +5,6 @@ COPY station/package.json ./
 RUN npm install --omit=dev
 COPY station/ ./
 COPY display/ ../display/
+ARG VERSION=dev
+ENV VERSION=$VERSION
 CMD ["node", "src/index.mjs"]

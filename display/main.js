@@ -4,6 +4,7 @@ import { renderScreen, markRecording, currentCamera, playback, playheads, reload
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
+import { createUpdateControl } from './controls/updateControl.js';
 
 let token = '', pair = null, cameras = [], phones = 0, showPair = false, dismissed = false, setupVisible = false;
 let screen = null, link = null, boot = null;
@@ -12,7 +13,10 @@ const recording = new Set();
 const cameraName = (id) => cameras.find((c) => c.id === id)?.name ?? id ?? '';
 const send = (o) => link?.send(o);
 
+let updates = null;
+
 const controls = initControls({
+  getUpdate: () => updates?.button(),
   getCameras: () => cameras,
   getCurrent: currentCamera,
   getPairOpen: () => setupVisible,
@@ -39,6 +43,7 @@ async function loadCameras() {
 pair = await (await fetch('/pair/info')).json();
 token = pair.token;
 await loadCameras();
+updates = createUpdateControl(() => token, () => controls?.refresh());
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
 link = connect(token, (m) => {

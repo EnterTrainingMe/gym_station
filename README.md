@@ -39,6 +39,14 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/http` | server, auth, JSON helpers, static display |
 | `display/live` `playback` `measures` `onboarding` `realtime` | the screen page, one folder per feature |
 
+## Updates
+Release: `git tag v1.2.0 && git push origin v1.2.0` (GitHub builds the arm64 image and publishes it on ghcr.io; the package
+must be **public**). Stations look for a new release every 6 h and at start; the screen then shows **Update to v1.2.0**
+(move the mouse), and so does the ETM app's station remote. The station only writes `data/update-request`; `update/update.sh`, run by systemd on the Pi, pulls it,
+restarts and goes back to the previous version if it does not answer. Refused while a set is being recorded.
+
+Once per Pi: `sudo ./update/install.sh`. Changes to `docker-compose.yml` or `update/` are **not** carried by an update.
+
 Tests: `cd station && npm install && npm test`. Rep counting data and evaluation: [ml/README.md](ml/README.md).
 
 ## Security
