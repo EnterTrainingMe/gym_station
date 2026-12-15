@@ -13,6 +13,8 @@ export function createUpdateControl(getToken, onChange) {
   setInterval(load, 15_000);
   load();
   return {
+    /** Installed version as the station reports it: a tag like v1.0.0, or 'dev' for a hand-built image. */
+    current: () => status?.current,
     /** null = nothing to show. */
     button() {
       if (!status) return null;

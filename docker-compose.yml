@@ -12,5 +12,6 @@ services:
     network_mode: host # port 8090; sees the LAN (QR address, camera scan)
     # Optional overrides: TOKEN (default: generated into data/token), GYM_HOST (address shown in the QR), PORT.
     env_file: [{ path: .env, required: false }]
-    volumes: ["./data:/data"] # cameras.json (passwords: chmod 600), token, logs/station.jsonl, buffer, clips
+    environment: { XDG_RUNTIME_DIR: "/run/user/${GYM_UID:-1000}" } # the Pi user's PipeWire (set GYM_UID in .env if the Pi user is not uid 1000)
+    volumes: ["./data:/data", "/run/dbus:/run/dbus", "/run/user/${GYM_UID:-1000}:/run/user/${GYM_UID:-1000}"] # data: cameras.json (passwords: chmod 600), token, logs, buffer, clips, voices; /run/*: host bluetoothd + PipeWire
     depends_on: [go2rtc]

@@ -40,12 +40,35 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `display/live` `playback` `measures` `onboarding` `realtime` | the screen page, one folder per feature |
 
 ## Updates
+**Rule: every change reaches `master` through a branch + PR, and every update is a version tag.** Work on `feat/<what>` or
+`fix/<what>` (PR title = what the station gains, it becomes the release note), merge to `master`, then tag the merge
+commit with the next `vX.Y.Z` (minor = new feature, patch = fix). The tag builds the image and a GitHub Release whose notes list
+the merged PRs, so each version's content is on https://github.com/EnterTrainingMe/gym_station/releases. Never tag an unmerged branch.
+
 Release: `git tag v1.2.0 && git push origin v1.2.0` (GitHub builds the arm64 image and publishes it on ghcr.io; the package
 must be **public**). Stations look for a new release every 6 h and at start; the screen then shows **Update to v1.2.0**
 (move the mouse), and so does the ETM app's station remote. The station only writes `data/update-request`; `update/update.sh`, run by systemd on the Pi, pulls it,
 restarts and goes back to the previous version if it does not answer. Refused while a set is being recorded.
 
-Once per Pi: `sudo ./update/install.sh`. Changes to `docker-compose.yml` or `update/` are **not** carried by an update.
+Once per Pi: `sudo ./update/install.sh`.
+
+### Dev workflow (testing a change on the Pi before releasing)
+The Pi normally runs the release image (`:current`). To try local code, from this folder:
+```
+rsync -rci --exclude .git --exclude data --exclude .env --exclude node_modules --exclude .DS_Store --exclude go2rtc.yaml ./ jpec@raspberrypi.local:gym_station/
+ssh jpec@raspberrypi.local 'cd ~/gym_station && docker compose up -d --build station'   # check localhost:8090/ping
+```
+- `--build` replaces `:current` with a local image whose version is **`dev`**; the screen then shows an amber **DEV build** badge
+  (bottom left) and `/ping` reports `dev`. Never exclude `go2rtc.yaml` from the rsync: the Pi's copy holds the camera passwords.
+- A `dev` station offers the latest release as an update (any release is newer than `dev`): pressing it goes back to the release image.
+  Releasing (tag, above) and updating from the screen is how you leave dev mode; do not `--build` again unless you mean to test code.
+- Only the station is rebuilt; changes to `docker-compose.yml`/`update/` need a rsync and, for `update/`, `sudo ./update/install.sh` again.
+ Changes to `docker-compose.yml` or `update/` are **not** carried by an update.
+
+### Speaker (Bluetooth) and voice
+Operated from the phone only (`/speaker/*`, [protocol](docs/protocol.md)). The container borrows the host's `bluetoothd` and PipeWire
+(compose mounts `/run/dbus` and `/run/user/1000`, uid 1000 = the Pi user) and bundles piper voices (en, fr). **Not carried by an
+update**: after the first release with it, rsync `docker-compose.yml` to the Pi and `docker compose up -d` there once.
 
 Tests: `cd station && npm install && npm test`. Rep counting data and evaluation: [ml/README.md](ml/README.md).
 

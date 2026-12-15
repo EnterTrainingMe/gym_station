@@ -27,7 +27,7 @@ when they change (at most 4/s); the station relays and keeps the last one. `GET 
 overlay, so recordings can be compared side by side. Starting a set (`startSet`) switches the screen to that camera's live
 view unless it is already shown. If a camera disappears the screen falls back to the first camera, live.
 
-`info` = `{exercise, set?:"2/4", weight?:"100 kg", reps?:"5", rpe?, next?:"Squat 5@100kg", restEndsAt?:<epoch ms>, restS?, holdStartedAt?:<epoch ms>, holdS?, hint?}`:
+`info` = `{lang?:"en"|"fr"|"pl", exercise, set?:"2/4", weight?:"100 kg", reps?:"5", rpe?, next?:"Squat 5@100kg", restEndsAt?:<epoch ms>, restS?, holdStartedAt?:<epoch ms>, holdS?, hint?}`:
 what the Apple Watch app shows, in a column beside the video. The display counts the rest (and a hold) itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
 trimmed and capped by the station (`hint` 300 chars).
 
@@ -48,6 +48,12 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `GET /ping` | none | `{name:"gym-station", version, cameras}`: lets the phone tell "station unreachable" from "wrong token" |
 | `GET /update` | token | `{current, latest, available, requested, state}`; `state` = `{state: installing|ok|failed, version, at}` |
 | `POST /update` | token | ask the Pi's updater for the latest release; `409 NO_UPDATE` / `UPDATE_BUSY` (a set is recording) |
+| `GET /speaker` | token | `{connected:{mac,name}\|null, devices:[{mac,name,paired,connected}], voices:["en","fr"], volume, muted}`: Bluetooth speakers the Pi knows (keyboards etc. hidden) |
+| `PUT /speaker/settings` | token | `{volume?: 0..1, muted?: bool}` (kept across restarts): mute silences the countdown and cues but keeps the connection; `say` while muted = `409 SPEAKER_MUTED` |
+| `POST /speaker/scan` | token | 8 s discovery (speaker in pairing mode), then the same body as `GET /speaker` |
+| `POST /speaker/connect` | token | `{mac}`: pairs the first time, trusts (the Pi reconnects by itself when that speaker is switched on) and connects: this is the **opt-in**, the chosen address is kept in `data/speaker.json`; `502 SPEAKER_CONNECT_FAILED` |
+| `POST /speaker/disconnect` | token | `{mac}`: disconnects, **untrusts** (it will not come back by itself) and clears the choice |
+| `POST /speaker/say` | token | `{text, lang?}` (the "test voice" button; later live cues): `{ok}`; `409 SPEAKER_NOT_FOUND` when nothing is connected, `503 SPEECH_FAILED` |
 | `GET /pair/info` | loopback only | `{host, port, token, url, svg}`; `url` = `gymstation://pair?host=&port=&token=` (the QR) |
 | `GET /cameras` | token | `[{id, name, status: online|connecting|offline, error?: {code, message}}]` |
 | `POST /cameras` | token | `{name, host, user, password, port?, path?}`: probes first, `422 {code}` on failure, `201 {id, name}` |
@@ -69,7 +75,13 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 `CAMERA_UNREACHABLE` (nothing at that IP/port), `CAMERA_AUTH_FAILED` (camera account wrong), `CAMERA_STREAM_NOT_FOUND`
 (path), `CAMERA_TIMEOUT`, `STREAM_NOT_BUFFERING` (camera ok, station not recording), `FFMPEG_MISSING`, `NO_FOOTAGE`
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
-`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
+`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `INVALID_SPEAKER`, `SPEAKER_NOT_FOUND`, `SPEAKER_CONNECT_FAILED`, `SPEAKER_UNAVAILABLE`, `SPEAKER_MUTED`, `SPEECH_FAILED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.
 
 `{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.
+
+## Speaker and voice
+With a Bluetooth speaker connected, the station says the rest countdown (**three, two, one, go**) on the beat of the screen's own
+countdown, in `info.lang` (the app's language; `pl` has no voice yet, so it falls back to English). **Opt-in:** the station never connects to, trusts or speaks on a speaker until one is connected from the phone (`GET /speaker` reports only that chosen speaker as connected); a speaker connected by something else is ignored. No chosen speaker connected = silent. Voices are
+offline [piper](https://github.com/rhasspy/piper) models (`/opt/voices/<lang>.onnx`); a custom voice is a `data/voices/<lang>.onnx` (+ `.onnx.json`) on the Pi, which wins
+over the built-in one. The words are synthesised when the rest starts, so they play with no delay. The remote (phone) does all the setup: there is no keyboard.

@@ -13,6 +13,11 @@ import { diagnosticsRoutes } from './diagnostics/routes.mjs';
 import { clipRoutes } from './clips/routes.mjs';
 import { createUpdates } from './update/updates.mjs';
 import { updateRoutes } from './update/routes.mjs';
+import { createSettings } from './speaker/settings.mjs';
+import { createBluetooth } from './speaker/bluetooth.mjs';
+import { createSpeech } from './speaker/speech.mjs';
+import { createCountdown, WORDS } from './speaker/countdown.mjs';
+import { speakerRoutes } from './speaker/routes.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 
@@ -29,12 +34,23 @@ scheduleClipSweep(DATA);
 
 const isAuthorized = makeAuth(token);
 let hub = { broadcast: () => {} };
-const handler = makeHandler(DATA, manager);
+const bluetooth = createBluetooth();
+const speakerSettings = await createSettings(DATA);
+const speech = createSpeech({ dataDir: DATA, settings: speakerSettings });
+const countdown = createCountdown({
+  canSpeak: () => (speakerSettings.get().speaker ? bluetooth.connected(speakerSettings.get().speaker).then(Boolean, () => false) : false), // opt-in only
+  say: (text, lang) => speech.say(text, lang).catch((e) => log('warn', 'countdown_say_failed', { message: e.message })),
+  prepare: speech.prepare,
+});
+// Countdown words are synthesised once at boot (cached wavs): the first rest after a restart is as fast as the others.
+speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)));
+const handler = makeHandler(DATA, manager, { onSetInfo: (info) => countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })) });
 const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
 updates.start();
 const server = createServer([
   diagnosticsRoutes({ manager, isAuthorized, version: VERSION }),
   updateRoutes({ updates, isAuthorized }),
+  speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
