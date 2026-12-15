@@ -14,13 +14,13 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
 | station → client | `{type:"hello", boot}` | first message; a display that sees a new `boot` (station redeployed) reloads its page |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
-| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings. The station validates, **keeps it** and replays it to every client that connects |
+| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (`GET /delayed/:camera.m3u8?delay=N&token=`, HLS, no re-encode), kept when a set starts. The station validates, **keeps it** and replays it to every client that connects |
 | station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
 Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
 screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
-clip time in seconds). Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
+clip time in seconds), `speed` (`value` = rate, 0.1-2). With 2+ recordings on screen they all start together once every one can play. Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
 when they change (at most 4/s); the station relays and keeps the last one. `GET /clips/:id.mp4` serves byte ranges (needed to seek).
 
 `Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?}`. A clip pane loops and draws its own

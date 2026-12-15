@@ -7,19 +7,20 @@ import { attachOverlay } from '../overlay/clipOverlay.js';
 const root = document.getElementById('screen');
 let shown = []; // [{key, el, stop, cameraId}]
 
-const keyOf = (p) => JSON.stringify(p);
+let delay = 0; // screen.delay: live panes play that many seconds behind
+const keyOf = (p) => JSON.stringify(p) + (p.kind === 'live' ? `@${delay}` : '');
 
-function build(pane, ctx) {
+function build(pane, ctx, together) {
   const el = document.createElement('div');
   el.className = 'pane';
   const badge = document.createElement('div');
   badge.className = 'badge';
-  badge.textContent = pane.kind === 'live' ? ctx.cameraName(pane.cameraId) : (pane.label ?? ctx.cameraName(pane.cameraId) ?? '');
+  badge.textContent = pane.kind === 'live' ? ctx.cameraName(pane.cameraId) + (delay > 0 ? ` · −${delay} s` : '') : (pane.label ?? ctx.cameraName(pane.cameraId) ?? '');
   el.append(badge);
   let player = null, overlay = null;
-  if (pane.kind === 'live') el.append(liveElement(pane.cameraId));
+  if (pane.kind === 'live') el.append(liveElement(pane.cameraId, delay, ctx.token));
   else {
-    player = clipPlayer(pane, ctx.token);
+    player = clipPlayer(pane, ctx.token, { deferPlay: together });
     el.append(player.video);
     overlay = attachOverlay(el, pane.clipId, player, ctx.token);
   }
@@ -28,26 +29,42 @@ function build(pane, ctx) {
 
 // The small live window over the recordings; rebuilt only when its camera changes (an iframe reconnects when moved).
 const pip = document.getElementById('pip');
-function renderPip(cameraId) {
-  if (pip.dataset.camera === (cameraId ?? '')) return;
-  pip.dataset.camera = cameraId ?? '';
-  pip.replaceChildren(...(cameraId ? [liveElement(cameraId)] : []));
+function renderPip(cameraId, ctx) {
+  const want = cameraId ? `${cameraId}@${delay}` : '';
+  if (pip.dataset.camera === want) return;
+  pip.dataset.camera = want;
+  pip.replaceChildren(...(cameraId ? [liveElement(cameraId, delay, ctx.token)] : []));
   pip.hidden = !cameraId;
 }
 
 /** ctx: {token, cameraName(id)}. */
 export function renderScreen(screen, ctx) {
+  delay = screen.delay ?? 0;
   root.dataset.n = screen.panes.length;
   for (const layer of ['pose', 'speed']) document.body.classList.toggle(`no-${layer}`, !!screen.hide?.includes(layer));
-  renderPip(screen.pip);
+  renderPip(screen.pip, ctx);
+  const together = screen.panes.filter((p) => p.kind === 'clip').length >= 2;
+  const fresh = new Set();
   const next = screen.panes.map((p) => {
     const same = shown.find((s) => s.key === keyOf(p));
-    return same ?? build(p, ctx);
+    if (same) return same;
+    const built = build(p, ctx, together);
+    fresh.add(built);
+    return built;
   });
   for (const s of shown) if (!next.includes(s)) { s.stop(); s.el.remove(); }
   // Only move what is not in place: re-inserting an iframe reloads it (the live view would reconnect at every render).
   next.forEach((n, i) => { if (root.children[i] !== n.el) root.insertBefore(n.el, root.children[i] ?? null); });
   shown = next;
+  if (together && next.some((s) => fresh.has(s))) startTogether(next.filter((s) => s.player));
+}
+
+// Several recordings (a bench set from two cameras): all wait until every one can play, then start at the same instant.
+async function startTogether(group) {
+  group.forEach((s) => s.player.video.pause());
+  await Promise.all(group.map((s) => s.player.ready));
+  await Promise.all(group.map((s) => s.player.seekStart()));
+  if (shown.some((s) => group.includes(s))) group.forEach((s) => s.player.video.play().catch(() => {}));
 }
 
 /** Marks the live pane of cameras that are recording ("● REC"). */

@@ -1,7 +1,7 @@
 // A recording as a <video> (muted: the camera hears the screen's speakers). range = {start, end} in seconds of the clip:
 // loop only the set instead of the whole clip. `video` is what the measures chart follows (currentTime).
 // Transport (docs/protocol.md `playback`): pause, rewind, seek and frame step, from the phone (or a click: pause).
-export function clipPlayer(pane, token) {
+export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true;
   let range = null; // the set inside the clip, told by the overlay
@@ -31,10 +31,17 @@ export function clipPlayer(pane, token) {
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   video.onclick = toggle;
   video.src = `/clips/${encodeURIComponent(pane.clipId)}.mp4?token=${encodeURIComponent(token)}`;
-  video.play().catch(() => {});
+  if (!deferPlay) video.play().catch(() => {});
+  // With several recordings on screen they start together: each waits (paused) until all can play, then all restart at once.
+  const ready = new Promise((ok) => { if (video.readyState >= 3) ok(); else video.addEventListener('canplay', ok, { once: true }); });
 
   return {
     video,
+    ready,
+    /** Back to the start of the set; resolves once the picture is there (so every player can be played in the same tick). */
+    seekStart() {
+      return new Promise((ok) => { video.addEventListener('seeked', ok, { once: true }); video.currentTime = start(); setTimeout(ok, 1500); });
+    },
     setRange(r) {
       range = Number.isFinite(r?.start) && Number.isFinite(r?.end) && r.end > r.start ? r : null;
       video.loop = !range;
@@ -43,6 +50,7 @@ export function clipPlayer(pane, token) {
     command({ action, value }) {
       if (action === 'play') video.play().catch(() => {});
       else if (action === 'pause') video.pause();
+      else if (action === 'speed') video.playbackRate = Math.min(Math.max(value, 0.1), 2);
       else if (action === 'seek') seek(value);
       else if (action === 'skip') seek(video.currentTime + value);
       else if (action === 'step') {
