@@ -64,6 +64,8 @@ test('playback commands are relayed clean, the playhead is replayed to a late ph
   assert.deepEqual(sent.at(-1), { type: 'playback', pane: 0, action: 'step', value: -1 });
   await handle({ type: 'playback', action: 'pause' }, all);
   assert.deepEqual(sent.at(-1), { type: 'playback', pane: null, action: 'pause' });
+  await handle({ type: 'playback', action: 'speed', value: 0.5 }, all);
+  assert.deepEqual(sent.at(-1), { type: 'playback', pane: null, action: 'speed', value: 0.5 });
   const n = sent.length;
   await handle({ type: 'playback', action: 'seek' }, all); // no value
   await handle({ type: 'playback', action: 'format' }, all);
@@ -79,4 +81,12 @@ test('set info keeps what the watch-like panel shows', () => {
   const out = cleanSetInfo({ ...info, junk: 1 });
   for (const [k, v] of Object.entries(info)) assert.equal(out[k], v, k);
   assert.equal(out.junk, undefined);
+});
+
+test('delay is kept as whole seconds, capped, and dropped when 0 or junk', () => {
+  const live = [{ kind: 'live', cameraId: 'a' }];
+  assert.equal(cleanScreen({ panes: live, delay: 60.4 }, ['a']).delay, 60);
+  assert.equal(cleanScreen({ panes: live, delay: 9999 }, ['a']).delay, 150);
+  assert.equal('delay' in cleanScreen({ panes: live, delay: 0 }, ['a']), false);
+  assert.equal('delay' in cleanScreen({ panes: live, delay: 'x' }, ['a']), false);
 });

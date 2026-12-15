@@ -1,5 +1,5 @@
 // What the Pi screen shows, kept HERE (not in the page) so a reloaded display, or a second phone, gets the same picture.
-// Screen = {panes, pip?, hide?} (docs/protocol.md). Pane = {kind:'live', cameraId} | {kind:'clip', clipId, cameraId?, label?}
+// Screen = {panes, pip?, hide?, delay?} (docs/protocol.md). Pane = {kind:'live', cameraId} | {kind:'clip', clipId, cameraId?, label?}
 const UUID = /^[0-9a-f-]{36}$/;
 const MAX_PANES = 4; // 1 = full screen, 2 = side by side, 3-4 = a 2x2 grid
 const LAYERS = ['pose', 'speed']; // what can be hidden on recordings
@@ -28,6 +28,8 @@ export function cleanScreen(msg, knownCameraIds) {
   const out = { panes };
   // The small live window only makes sense over recordings.
   if (knownCameraIds.includes(msg.pip) && panes.some((p) => p.kind === 'clip')) out.pip = msg.pip;
+  const delay = Math.round(msg.delay);
+  if (delay > 0) out.delay = Math.min(delay, 150); // seconds: live panes play that far behind (buffer/delayed.mjs)
   const hide = Array.isArray(msg.hide) ? LAYERS.filter((l) => msg.hide.includes(l)) : [];
   if (hide.length) out.hide = hide;
   return out;
@@ -46,11 +48,11 @@ export function cleanSetInfo(info) {
 /** Starting a set switches the screen to that camera's live view, unless it already shows it (TV switching to the action). */
 export function withLive(screen, cameraId) {
   if (screen.panes.some((p) => p.kind === 'live' && p.cameraId === cameraId)) return screen;
-  return defaultScreen(cameraId);
+  return { ...defaultScreen(cameraId), ...(screen.delay ? { delay: screen.delay } : {}) }; // a delayed view stays delayed
 }
 
 const isPane = (i) => Number.isInteger(i) && i >= 0 && i < MAX_PANES;
-const ACTIONS = ['play', 'pause', 'step', 'skip', 'seek']; // step = frames, skip = seconds from here, seek = clip time
+const ACTIONS = ['play', 'pause', 'step', 'skip', 'seek', 'speed']; // step = frames, skip = seconds from here, seek = clip time, speed = playback rate (1 = normal)
 
 /** Phone message -> a clean playback command, or null. pane null = every recording on screen (compare in step). */
 export function cleanPlayback(m) {

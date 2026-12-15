@@ -7,6 +7,7 @@ import { createServer } from './http/server.mjs';
 import { makeAuth } from './http/auth.mjs';
 import { staticRoutes } from './http/static.mjs';
 import { cameraRoutes } from './cameras/routes.mjs';
+import { delayedRoutes } from './buffer/delayed.mjs';
 import { setupRoutes } from './setup/routes.mjs';
 import { pairRoutes } from './pairing/routes.mjs';
 import { diagnosticsRoutes } from './diagnostics/routes.mjs';
@@ -52,6 +53,7 @@ const server = createServer([
   updateRoutes({ updates, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
+  delayedRoutes({ dataDir: DATA, isAuthorized }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }) }),
