@@ -43,7 +43,10 @@ async function loadCameras() {
 pair = await (await fetch('/pair/info')).json();
 token = pair.token;
 await loadCameras();
-updates = createUpdateControl(() => token, () => controls?.refresh());
+updates = createUpdateControl(() => token, () => {
+  document.getElementById('devbadge').hidden = updates?.current() !== 'dev';
+  controls?.refresh();
+});
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
 link = connect(token, (m) => {

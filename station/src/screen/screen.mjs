@@ -39,6 +39,7 @@ export function cleanSetInfo(info) {
   const out = { exercise: str(info.exercise), set: str(info.set, 20), weight: str(info.weight, 30), reps: str(info.reps, 30), hint: str(info.hint, 300) };
   for (const [k, max] of [['rpe', 10], ['next', 120]]) if (str(info[k], max)) out[k] = str(info[k], max);
   for (const k of ['restEndsAt', 'restS', 'holdStartedAt', 'holdS']) if (num(info[k])) out[k] = info[k];
+  if (['en', 'fr', 'pl'].includes(info.lang)) out.lang = info.lang; // the app's language: the countdown is spoken in it
   return out.exercise ? out : null; // nothing to show without an exercise
 }
 

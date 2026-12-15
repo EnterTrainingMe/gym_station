@@ -1,4 +1,4 @@
-# git tag v1.2.0 && git push origin v1.2.0  ->  stations offer the update.
+# After merging a feature branch to master: git tag v1.2.0 && git push origin v1.2.0  ->  image + GitHub release notes; stations offer the update.
 name: release
 on:
   push:
@@ -6,7 +6,7 @@ on:
 jobs:
   image:
     runs-on: ubuntu-latest
-    permissions: { contents: read, packages: write }
+    permissions: { contents: write, packages: write }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,3 +27,6 @@ jobs:
           tags: |
             ghcr.io/entertrainingme/gym-station:${{ github.ref_name }}
             ghcr.io/entertrainingme/gym-station:latest
+      # What each version has: the notes list the PRs/commits since the previous tag (the updater itself reads the image tags).
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }

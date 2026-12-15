@@ -5,7 +5,7 @@ import { cleanPlayback, cleanPlayhead, cleanScreen, cleanSetInfo, defaultScreen,
 
 // See docs/protocol.md. Every message that concerns a camera carries cameraId. Failures carry a `code` (errors.mjs).
 
-export function makeHandler(dataDir, manager) {
+export function makeHandler(dataDir, manager, { onSetInfo } = {}) {
   const startedAt = new Map(); // cameraId -> epoch ms of startSet
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -39,6 +39,7 @@ export function makeHandler(dataDir, manager) {
     if (msg.type === 'refresh') return all({ type: 'refresh' });
     if (msg.type === 'setInfo') {
       setInfo = cleanSetInfo(msg.info);
+      onSetInfo?.(setInfo);
       return all({ type: 'setInfo', info: setInfo });
     }
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
