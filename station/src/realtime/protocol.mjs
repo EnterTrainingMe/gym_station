@@ -5,7 +5,7 @@ import { cleanPlayback, cleanPlayhead, cleanScreen, cleanSetInfo, defaultScreen,
 
 // See docs/protocol.md. Every message that concerns a camera carries cameraId. Failures carry a `code` (errors.mjs).
 
-export function makeHandler(dataDir, manager, { onSetInfo } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
   const startedAt = new Map(); // cameraId -> epoch ms of startSet
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -51,11 +51,13 @@ export function makeHandler(dataDir, manager, { onSetInfo } = {}) {
         return all({ type: 'error', cameraId: msg.cameraId, code: st.error.code, error: st.error.message });
       }
       startedAt.set(msg.cameraId, Date.now());
+      onManual?.(msg.cameraId, 'start');
       all({ type: 'recording', cameraId: msg.cameraId, on: true });
       const cur = screen(), live = withLive(cur, msg.cameraId);
       if (live !== cur) { chosen = live; all({ type: 'screen', ...screen() }); }
     } else if (msg.type === 'stopSet' && startedAt.has(msg.cameraId)) {
       const from = startedAt.get(msg.cameraId); startedAt.delete(msg.cameraId);
+      onManual?.(msg.cameraId, 'stop');
       all({ type: 'recording', cameraId: msg.cameraId, on: false });
       try { all({ type: 'clipReady', cameraId: msg.cameraId, clipId: await cutClip(dataDir, msg.cameraId, from, Date.now()) }); }
       catch (e) {

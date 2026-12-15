@@ -41,5 +41,5 @@ export function attachHub(server, isAuthorized, onMessage, snapshot = () => [], 
       onMessage(msg, (o) => broadcast(o));
     });
   });
-  return { broadcast };
+  return { broadcast, phones };
 }

@@ -33,6 +33,7 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/pairing` | QR payload + SVG, loopback-only `/pair/info` |
 | `station/src/live` | go2rtc: one RTSP session per Tapo, WebRTC + re-stream |
 | `station/src/buffer` | per-camera ffmpeg ring buffer (3 min of 2 s segments) |
+| `station/src/session` | the session: motion per second -> only the sets are kept as clips, keypoints of everything ([protocol](docs/protocol.md#session-watching-without-being-asked)) |
 | `station/src/clips` | cut a clip from the buffer, clip download, cleanup |
 | `station/src/realtime` | WebSocket hub (phone/display roles) + message handling ([protocol](docs/protocol.md)) |
 | `station/src/errors` `logging` `diagnostics` | error codes + redaction, jsonl log, `/ping` `/diagnostics` |
@@ -51,6 +52,13 @@ must be **public**). Stations look for a new release every 6 h and at start; the
 restarts and goes back to the previous version if it does not answer. Refused while a set is being recorded.
 
 Once per Pi: `sudo ./update/install.sh`.
+
+### Going back after a bad release
+Every release stays in ghcr.io (tags are never deleted) and every release the Pi has run stays on its disk. Three ways, all through the same updater (health check + automatic return if the old one does not answer either):
+- **Phone:** remote panel -> "Other versions" -> "Switch to vX.Y.Z" (the station lists its 10 newest releases).
+- **Pi shell, even when the station is broken:** `sudo ./update/rollback.sh` (the release before the last update, recorded in `data/previous-version`) or `sudo ./update/rollback.sh v1.2.0`.
+- A release that does not even start is already undone by the updater itself.
+To stop everyone from getting a bad release, fix forward with a new tag: stations only offer the highest version.
 
 ### Dev workflow (testing a change on the Pi before releasing)
 The Pi normally runs the release image (`:current`). To try local code, from this folder:

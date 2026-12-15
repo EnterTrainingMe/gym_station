@@ -59,7 +59,16 @@ link = connect(token, (m) => {
   else if (m.type === 'setInfo') renderSetInfo(m.info);
   else if (m.type === 'playback') playback(m);
   else if (m.type === 'overlay') reloadOverlay(m.clipId);
+  else if (m.type === 'session') showSession(m);
 }, undefined, 'display');
+
+// Always visible while the station watches the camera on its own (keypoints of everything, video of the sets).
+function showSession(m) {
+  const b = document.getElementById('sessionbadge');
+  b.hidden = !m.on;
+  b.classList.toggle('warn', !!m.warnings?.length);
+  b.textContent = m.warnings?.length ? `● Session on, ${m.warnings.join(', ')}` : '● Session on: watching';
+}
 
 // Tell the phone where the recordings are (only when it changes), for its slider and play/pause button.
 let told = '[]';

@@ -46,6 +46,8 @@
   /* hand-built station (rsync + --build), not a release: never mistake it for the installed version */
   #devbadge{position:fixed;left:12px;bottom:12px;z-index:10;padding:4px 12px;border-radius:8px;background:#e6a700;color:#000;font-weight:700;font-size:18px;pointer-events:none}
   #devbadge[hidden]{display:none}
+  #sessionbadge{position:fixed;right:12px;bottom:12px;z-index:10;padding:4px 12px;border-radius:8px;background:#0b6e4f;color:#fff;font-weight:700;font-size:18px;pointer-events:none}
+  #sessionbadge[hidden]{display:none} #sessionbadge.warn{background:#e6a700;color:#000}
   body.idle{cursor:none}
   #health{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:3;padding:10px 18px;border-radius:12px;background:#b33;font-size:22px}
   #setup{position:absolute;inset:0;z-index:5;background:#0b0b0f;display:flex;align-items:center;justify-content:center;gap:48px;padding:32px}
@@ -58,6 +60,7 @@
 <div id="hot"></div>
 <div id="controls" hidden></div>
 <div id="devbadge" hidden>DEV build</div>
+<div id="sessionbadge" hidden></div>
 <div id="setup" hidden></div>
 <div id="health" hidden></div>
 <div id="screen"></div>

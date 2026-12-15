@@ -26,10 +26,12 @@ export async function thumbnail(dataDir, id) {
   return out;
 }
 
-// Waits for the segment holding `to` to close, then concat + trim (copy => keyframe-aligned).
-export async function cutClip(dataDir, cameraId, fromMs, toMs) {
+// Waits for the segment holding `to` to close (unless it is long closed), then concat + trim (copy => keyframe-aligned).
+// [meta] goes into the sidecar: the session cutter marks its clips {auto: true, sessionId}.
+export async function cutClip(dataDir, cameraId, fromMs, toMs, meta = {}) {
   await mkdir(`${dataDir}/clips`, { recursive: true });
-  await new Promise((r) => setTimeout(r, (SEG + 1) * 1000));
+  const closedFor = Date.now() - toMs;
+  if (closedFor < (SEG + 1) * 1000) await new Promise((r) => setTimeout(r, (SEG + 1) * 1000 - closedFor));
   const dir = bufferDir(dataDir, cameraId);
   const sel = pickSegments(await readdir(dir), fromMs / 1000 - PRE_S, toMs / 1000);
   if (!sel) throw new StationError('NO_FOOTAGE', `nothing buffered for ${cameraId} in that range`);
@@ -46,7 +48,7 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
   await rm(list);
   await thumbnail(dataDir, id).catch((e) => log('warn', 'thumbnail_failed', { cameraId, message: redact(e.message) }));
   // Sidecar for the phone's Recordings list: which camera, when the set started/ended.
-  await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs }));
+  await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs, ...meta }));
   return id;
 }
 
@@ -60,7 +62,7 @@ export async function deleteClip(dataDir, id) {
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes}]. Clips without a sidecar are skipped. */
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, auto?, sessionId?}]. Clips without a sidecar are skipped. */
 export async function listClips(dataDir, limit = 40) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
@@ -69,7 +71,7 @@ export async function listClips(dataDir, limit = 40) {
     try {
       const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
       const mp4 = await stat(clipPath(dataDir, m[1]));
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size });
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.auto && { auto: true, sessionId: meta.sessionId }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);

@@ -1,5 +1,8 @@
 **/node_modules
 **/.env
 data
-ml
+ml/data
+ml/.venv
+ml/__pycache__
+ml/bin
 .git
