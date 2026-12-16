@@ -20,6 +20,8 @@ needed to correct the next set while learning from the previous ones: direct fee
 7. **Measures stay on the phone**: nothing is uploaded to get numbers; upload is only for sharing/review.
    **Exception (decided 2026-12-14): hands-off logging runs on the Pi 5** (find the set, check the exercise, count reps),
    with a phone option if the Pi is too slow. Data and evaluation: `ml/README.md`; findings and open ideas: `detection-notes.md`.
+8. **Possible product (analysed 2026-12-15)**: for powerlifting / weightlifting clubs first, commercial gyms later; opt-in,
+   claim-by-QR, branded clips as the funnel to the app. Reasoning, counterarguments, build order: `commercial-direction.md`.
 
 ## Later (not built)
 
