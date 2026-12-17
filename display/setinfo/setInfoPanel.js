@@ -10,11 +10,12 @@ export function renderSetInfo(info) {
   el.hidden = !info;
   document.body.classList.toggle('has-set', !!info);
   if (!info) return;
-  el.innerHTML = '<div class="ex"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
-    + '<div class="load"></div><div class="meta"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
+  el.innerHTML = '<div class="ex"></div><div class="format"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
+    + '<div class="load"></div><div class="meta"></div><div class="extra"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
   const $ = (c) => el.querySelector(c);
   const put = (c, text) => { $(c).textContent = text ?? ''; $(c).hidden = !text; };
   put('.ex', info.exercise);
+  put('.format', info.format);
   put('.hint', info.hint && `💡 ${info.hint}`);
   const load = [info.reps, info.weight].filter(Boolean).join(' @ ');
   const tick = () => {
@@ -30,6 +31,7 @@ export function renderSetInfo(info) {
     if (resting && info.restS) $('.bar div').style.width = `${Math.min(100, (info.restEndsAt - Date.now()) / info.restS / 10)}%`;
     put('.load', resting ? '' : holding ? info.holdS && `/ ${fmt(info.holdS)}` : info.weight);
     put('.meta', !resting && info.rpe ? `RPE ${info.rpe}` : '');
+    put('.extra', [info.tempo && `Tempo ${info.tempo}`, info.wearables].filter(Boolean).join(' · '));
     // While resting the phone has already moved on: the set "next" is the one after the rest.
     $('.next small').textContent = 'NEXT';
     $('.next span').textContent = resting ? `${info.exercise} ${load}` : (info.next ?? 'Last set');

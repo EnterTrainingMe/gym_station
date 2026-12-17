@@ -14,10 +14,19 @@ function delayedElement(cameraId, delay, token) {
   const video = document.createElement('video');
   video.muted = true; video.autoplay = true; video.playsInline = true;
   const src = `/delayed/${encodeURIComponent(cameraId)}.m3u8?delay=${delay}&token=${encodeURIComponent(token)}`;
-  const hls = new window.Hls({ liveSyncDurationCount: 1, liveMaxLatencyDurationCount: 3, lowLatencyMode: false });
+  const hls = new window.Hls({
+    // Never chase the edge: with the footage already on disk there is no reason to run with a 1-segment cushion, and
+    // every stall there was a black cut. Hold a few segments, hop over small holes, keep what was played.
+    liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 8, lowLatencyMode: false,
+    maxBufferLength: 20, maxMaxBufferLength: 40, maxBufferHole: 0.5, backBufferLength: 30,
+  });
   hls.loadSource(src);
   hls.attachMedia(video);
   // Not buffered that far back yet (just started): try again until the footage is old enough.
-  hls.on(window.Hls.Events.ERROR, (_, d) => { if (d.fatal) setTimeout(() => { hls.loadSource(src); hls.startLoad(); }, 3000); });
+  hls.on(window.Hls.Events.ERROR, (_, d) => {
+    if (!d.fatal) return;
+    if (d.type === window.Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; } // a bad frame: keep going, no reload
+    setTimeout(() => { hls.loadSource(src); hls.startLoad(); }, 3000);
+  });
   return video;
 }

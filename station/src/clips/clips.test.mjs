@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { listClips, thumbnail } from './clips.mjs';
+import { Readable } from 'node:stream';
+import { listClips, thumbnail, importClip } from './clips.mjs';
 
 test('listClips: newest first, skips clips without a sidecar', async () => {
   const dir = await mkdtemp(`${tmpdir()}/clips-`);
@@ -59,5 +60,11 @@ test('deleteClip removes the thumbnail with the clip', async () => {
   for (const ext of ['mp4', 'json', 'jpg', 'overlay.json']) await writeFile(`${dir}/clips/${id}.${ext}`, 'x');
   assert.equal(await thumbnail(dir, id), `${dir}/clips/${id}.jpg`); // already there: ffmpeg is not run
   assert.equal(await deleteClip(dir, id), true);
+  assert.deepEqual(await readdir(`${dir}/clips`), []);
+});
+
+test('importClip: a file that is not a video is refused and leaves nothing behind', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/clips-`);
+  await assert.rejects(importClip(dir, Readable.from([Buffer.from('not a video')])), { code: 'CLIP_CUT_FAILED' });
   assert.deepEqual(await readdir(`${dir}/clips`), []);
 });

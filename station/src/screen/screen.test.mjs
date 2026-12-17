@@ -90,3 +90,8 @@ test('delay is kept as whole seconds, capped, and dropped when 0 or junk', () =>
   assert.equal('delay' in cleanScreen({ panes: live, delay: 0 }, ['a']), false);
   assert.equal('delay' in cleanScreen({ panes: live, delay: 'x' }, ['a']), false);
 });
+
+test('cleanSetInfo keeps tempo, complex format and wearables', () => {
+  const i = cleanSetInfo({ exercise: 'Clean', tempo: '3 - 1 - 1 - 0', format: 'Clean + Jerk', wearables: 'Belt', junk: 1 });
+  assert.deepEqual([i.tempo, i.format, i.wearables, i.junk], ['3 - 1 - 1 - 0', 'Clean + Jerk', 'Belt', undefined]);
+});

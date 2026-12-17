@@ -16,11 +16,12 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
 | phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (`GET /delayed/:camera.m3u8?delay=N&token=`, HLS, no re-encode), kept when a set starts. The station validates, **keeps it** and replays it to every client that connects |
 | station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
+| station → all | `{type:"say", text, lang}` | a word of the rest countdown, on its beat. Sent to everyone whether or not a speaker is connected; a phone that opted in speaks it with its own TTS (the display ignores it). Later live cues use the same message |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
 Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
 screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
-clip time in seconds), `speed` (`value` = rate, 0.1-2). With 2+ recordings on screen they all start together once every one can play. Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
+clip time in seconds), `speed` (`value` = rate, 0.1-2). With 2+ recordings on screen they all start together once every one can play, then the first leads and the others are held to its position (compared 5x/s: ±0.02 s = nothing, below 0.3 s = speed nudged up to 25 %, above = jump), so both cameras show the same moment. Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
 when they change (at most 4/s); the station relays and keeps the last one. `GET /clips/:id.mp4` serves byte ranges (needed to seek).
 
 `Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?}`. A clip pane loops and draws its own
@@ -29,7 +30,7 @@ view unless it is already shown. If a camera disappears the screen falls back to
 
 `info` = `{lang?:"en"|"fr"|"pl", exercise, set?:"2/4", weight?:"100 kg", reps?:"5", rpe?, next?:"Squat 5@100kg", restEndsAt?:<epoch ms>, restS?, holdStartedAt?:<epoch ms>, holdS?, hint?}`:
 what the Apple Watch app shows, in a column beside the video. The display counts the rest (and a hold) itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
-trimmed and capped by the station (`hint` 300 chars).
+trimmed and capped by the station (`hint` 300 chars). Also `tempo` ("3 - 1 - 1 - 0", only when not the default), `format` (the movements of a complex / superset, "Clean + Jerk") and `wearables` ("Belt, Knee sleeves").
 
 **Overlay** (what the phone measured on a clip, `PUT /clips/:id/overlay`) = `{range?:{start,end}, measures?, pose?}`, every time on
 the timeline of the clip the **station** holds (the phone adds its trim offset, so the trimmed video is never re-uploaded).
@@ -68,6 +69,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `GET /diagnostics` | token | camera status + last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
 | `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB) |
+| `POST /clips/import` | token | raw `video/mp4` body (≤ 300 MB; a set filmed by the phone): becomes a clip listed under camera `phone`, so it can be cast like any recording; `{clipId}` (201), `422 CLIP_CUT_FAILED` if unreadable |
 | `GET /clips/:id.jpg` | token | 320 px thumbnail (made at the cut, or on first request) |
 
 ## Error codes

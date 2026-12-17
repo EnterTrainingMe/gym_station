@@ -5,6 +5,7 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true;
   let range = null; // the set inside the clip, told by the overlay
+  let base = 1; // the speed the phone asked for; sync nudges the real rate around it
   video.loop = true;
   const start = () => range?.start ?? 0;
   const end = () => range?.end ?? (video.duration || 0);
@@ -50,7 +51,7 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
     command({ action, value }) {
       if (action === 'play') video.play().catch(() => {});
       else if (action === 'pause') video.pause();
-      else if (action === 'speed') video.playbackRate = Math.min(Math.max(value, 0.1), 2);
+      else if (action === 'speed') video.playbackRate = base = Math.min(Math.max(value, 0.1), 2);
       else if (action === 'seek') seek(value);
       else if (action === 'skip') seek(video.currentTime + value);
       else if (action === 'step') {
@@ -58,6 +59,15 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
         seek(shown + (value + 0.5) * frame); // the middle of the wanted frame, so rounding cannot land on a neighbour
         shown = video.currentTime - frame / 2; // so two quick taps are two frames, before the new frame is shown
       }
+    },
+    /** Seconds into the set (clip time minus the range start): what two recordings of one set must share. */
+    offset: () => video.currentTime - start(),
+    /** Keep up with the lead recording at [rel] s into its set: small gap = speed up/slow down, big gap = jump. */
+    follow(rel) {
+      if (video.paused || video.seeking) return;
+      const diff = video.currentTime - start() - rel;
+      if (Math.abs(diff) > 0.3) seek(start() + rel);
+      else video.playbackRate = Math.abs(diff) < 0.02 ? base : base * (1 - Math.max(-0.25, Math.min(0.25, diff * 2)));
     },
     position: () => ({ t: Math.round(video.currentTime * 1000) / 1000, start: start(), end: end(), paused: video.paused }),
   };

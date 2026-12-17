@@ -1,12 +1,17 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { json, readJson } from '../http/respond.mjs';
-import { clipPath, listClips, deleteClip, thumbnail, overlayPath } from './clips.mjs';
+import { json, readJson, sendError } from '../http/respond.mjs';
+import { clipPath, listClips, deleteClip, thumbnail, overlayPath, importClip } from './clips.mjs';
 
 export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
     return json(res, 200, await listClips(dataDir)), true;
+  }
+  if (u.pathname === '/clips/import' && req.method === 'POST') {
+    if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+    try { json(res, 201, { clipId: await importClip(dataDir, req) }); } catch (e) { sendError(res, e); }
+    return true;
   }
   const m = /^\/clips\/([0-9a-f-]{36})\.mp4$/.exec(u.pathname);
   const del = /^\/clips\/([0-9a-f-]{36})$/.exec(u.pathname);

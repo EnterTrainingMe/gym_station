@@ -87,3 +87,12 @@ export const playheads = () => shown.flatMap((s, i) => (s.player ? [{ pane: i, .
 export function reloadOverlay(clipId) {
   for (const s of shown) if (s.clipId === clipId) s.overlay?.reload();
 }
+
+// Recordings of one set (two cameras) must show the same moment: the first one leads, the others catch up with it
+// (a timestamp comparison 5x/s, not a hope that every <video> started and decodes at the same speed).
+setInterval(() => {
+  const players = shown.filter((s) => s.player).map((s) => s.player);
+  if (players.length < 2 || players[0].video.paused) return;
+  const rel = players[0].offset();
+  players.slice(1).forEach((p) => p.follow(rel));
+}, 200);

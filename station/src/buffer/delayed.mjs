@@ -5,7 +5,7 @@ import { bufferDir } from './ringBuffer.mjs';
 import { json } from '../http/respond.mjs';
 
 export const MAX_DELAY_S = 150; // the ring keeps 180 s (ringBuffer.mjs KEEP_S); the rest is margin for the sweeper
-const WINDOW = 5; // segments in the playlist
+const WINDOW = 8; // segments in the playlist (the player stays ~3 behind the end: keep room for it)
 
 /**
  * A live HLS playlist that ends [delayS] seconds in the past, built from the ring buffer's wall-clock segments
@@ -14,12 +14,16 @@ const WINDOW = 5; // segments in the playlist
 export function delayedPlaylist(names, nowS, delayS, segUrl) {
   const edge = nowS - delayS;
   const starts = names.map(segStart).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b);
-  const done = starts.filter((s) => s + SEG <= edge).slice(-WINDOW);
+  // Copy codec: a segment only ends at a keyframe, so it may be longer than SEG. It is finished only once the NEXT one
+  // has started (before the edge): serving the one still being written cut frames and blacked the picture out.
+  const done = starts.filter((s, i) => starts[i + 1] <= edge).slice(-WINDOW);
   if (!done.length) return null;
-  const lines = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${SEG + 2}`, `#EXT-X-MEDIA-SEQUENCE:${done[0]}`];
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${SEG + 4}`, `#EXT-X-MEDIA-SEQUENCE:${done[0]}`];
   done.forEach((s, i) => {
-    const next = done[i + 1];
-    lines.push(`#EXTINF:${(next ? Math.min(next - s, SEG + 2) : SEG).toFixed(3)},`, segUrl(s));
+    const next = starts[starts.indexOf(s) + 1];
+    const gap = next - s > SEG + 4; // ffmpeg restarted in between: footage is missing there, tell the player
+    lines.push(`#EXTINF:${(gap ? SEG : next - s).toFixed(3)},`, segUrl(s));
+    if (gap) lines.push('#EXT-X-DISCONTINUITY');
   });
   return lines.join('\n') + '\n';
 }
