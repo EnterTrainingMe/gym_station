@@ -9,6 +9,8 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) |
 | station → all | `{type:"recording", cameraId, on}` | display switches to that camera's live view + REC badge |
 | station → all | `{type:"clipReady", cameraId, clipId}` | phone downloads `GET /clips/<clipId>.mp4?token=` |
+| station → all | `{type:"session", on, id?, startedAt?, cameras?, warnings?, reason?}` | the **session** switch changed (also sent to every client that connects). `warnings` = `DISK_LOW`, `POSE_UNAVAILABLE`, `POSE_FAILED`; `reason` (when `on:false` and not asked by the user) = `NO_PHONE`, `MAX_DURATION`, `DISK_LOW`. The screen shows a badge while it is on |
+| station → all | `{type:"autoClip", cameraId, clipId}` | the session cut a clip by itself (a set it saw). **Not** `clipReady`: that one answers the phone's own `stopSet`. It appears in `GET /clips` with `auto:true` |
 | station → all | `{type:"clipFailed", cameraId, code, error}` | `code` from the table below |
 | station → all | `{type:"error", cameraId?, code, error}` | e.g. `startSet` refused because the camera is offline (real reason, not a timeout) |
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
@@ -47,8 +49,8 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | Route | Auth | |
 |---|---|---|
 | `GET /ping` | none | `{name:"gym-station", version, cameras}`: lets the phone tell "station unreachable" from "wrong token" |
-| `GET /update` | token | `{current, latest, available, requested, state}`; `state` = `{state: installing|ok|failed, version, at}` |
-| `POST /update` | token | ask the Pi's updater for the latest release; `409 NO_UPDATE` / `UPDATE_BUSY` (a set is recording) |
+| `GET /update` | token | `{current, latest, available, requested, state, versions, canInstall}`; `state` = `{state: installing|ok|failed, version, at}`; `versions` = the 10 newest releases, newest first |
+| `POST /update` | token | `{version?}`: ask the Pi's updater for the latest release, or exactly that listed one (**older = go back after a bad update**); `409 NO_UPDATE` (not listed, already running, no updater) / `UPDATE_BUSY` (a set is recording) |
 | `GET /speaker` | token | `{connected:{mac,name}\|null, devices:[{mac,name,paired,connected}], voices:["en","fr"], volume, muted}`: Bluetooth speakers the Pi knows (keyboards etc. hidden) |
 | `PUT /speaker/settings` | token | `{volume?: 0..1, muted?: bool}` (kept across restarts): mute silences the countdown and cues but keeps the connection; `say` while muted = `409 SPEAKER_MUTED` |
 | `POST /speaker/scan` | token | 8 s discovery (speaker in pairing mode), then the same body as `GET /speaker` |
@@ -64,8 +66,13 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `POST /pair/code` | none | `{code}` (5 digits, shown on the Pi screen) -> `{token}`; 401 `UNAUTHORIZED` if wrong, 429 `RATE_LIMITED` after 5 wrong tries in a minute (whole station) |
 | `GET /cameras/:id/snapshot` | token | one JPEG of the live picture (via go2rtc, no extra Tapo session; ~1-2 s, waits for a keyframe): the phone's preview polls it |
 | `DELETE /clips/:id` | token | removes the clip and its metadata: `{ok, existed}` (idempotent) |
-| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
+| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, auto?, sessionId?}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
+| `GET /session` | token | `{on, id?, startedAt?, cameras?, warnings?}` |
+| `POST /session` | token | `{on: true\|false}`: start / stop the session (the visible switch); returns the same body. Idempotent |
+| `GET /sessions` | token | past sessions, newest first: `[{id, startedAt, endedAt?, active, sizeBytes, files:["<camera>/kp_<epochMs>.jsonl.gz"]}]` |
+| `GET /sessions/:id/events.jsonl` , `GET /sessions/:id/:camera/:file` | token | the data: events (`motion` per second, `setInfo`, `startSet/stopSet`, `clip`, `skip`, `cutFailed`, `stop`), and the keypoint files |
+| `DELETE /sessions/:id` | token | `409` while it runs |
 | `GET /diagnostics` | token | camera status + last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
 | `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB) |
@@ -87,3 +94,16 @@ With a Bluetooth speaker connected, the station says the rest countdown (**three
 countdown, in `info.lang` (the app's language; `pl` has no voice yet, so it falls back to English). **Opt-in:** the station never connects to, trusts or speaks on a speaker until one is connected from the phone (`GET /speaker` reports only that chosen speaker as connected); a speaker connected by something else is ignored. No chosen speaker connected = silent. Voices are
 offline [piper](https://github.com/rhasspy/piper) models (`/opt/voices/<lang>.onnx`); a custom voice is a `data/voices/<lang>.onnx` (+ `.onnx.json`) on the Pi, which wins
 over the built-in one. The words are synthesised when the rest starts, so they play with no delay. The remote (phone) does all the setup: there is no keyboard.
+
+## Session (watching without being asked)
+`POST /session {on:true}` and the station watches every camera until `{on:false}`, a 15-minute absence of any phone, `SESSION_MAX_HOURS` (4) or a nearly full disk (`MIN_FREE_GB`, 2). It resumes by itself after a reboot if it was alive 10 minutes ago.
+- **Keypoints of the whole session**, never video: each camera is decoded once (480 px, 10 fps); `ml/station_pose.py` (MoveNet Lightning) gets 2 frames/s while nothing moves and 10/s
+  during a set (and only 2/s above 80 °C). Files `data/sessions/<id>/<camera>/kp_<epochMs>.jsonl.gz`, one per 5 minutes: first line `{"header":{v,camera,model,aspect,startMs}}`,
+  then `{"t":epochMs,"p":[x,y,likelihood]*33 | null}` (the phone's landmark layout; `null` = nobody seen = rest).
+- **Video only where something moved.** Motion = share of changed pixels per second (`session/motion.mjs`), turned into intervals by `session/activity.mjs`: active above `max(0.4 %, 3 x the quiet floor)`,
+  pauses under 20 s keep one clip, fewer than 4 active seconds is someone walking past, 8 s kept before and after, a burst is cut every 100 s. While the rest timer (`setInfo.restEndsAt`) is
+  15 s from its end up to 90 s after it, the threshold is x0.6 (a set is likely to start). The interval is cut from the ring buffer (copy codec, nothing re-encoded) as soon as it is over; the ring buffer
+  drops everything else after 180 s. A set the phone recorded by hand is not cut again.
+- **Cleaning:** automatic clips: 24 h (`CLIP_TTL_HOURS`) and at most `AUTO_CLIPS_MAX_GB` (3), oldest first; sessions: `SESSION_TTL_DAYS` (14) and `SESSIONS_MAX_MB` (1000), oldest first, never the running one.
+  Both run at boot and every 6 h; the cap is also applied after every cut. Without a disk reserve no clip is cut (`DISK_LOW`).
+- If the pose worker is missing or keeps crashing the session goes on with video only (`POSE_UNAVAILABLE` / `POSE_FAILED`).

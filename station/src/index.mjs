@@ -19,6 +19,9 @@ import { createBluetooth } from './speaker/bluetooth.mjs';
 import { createSpeech } from './speaker/speech.mjs';
 import { createCountdown, WORDS } from './speaker/countdown.mjs';
 import { speakerRoutes } from './speaker/routes.mjs';
+import { createSessions } from './session/session.mjs';
+import { sessionRoutes } from './session/routes.mjs';
+import { scheduleSessionCleanup } from './session/cleanup.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 
@@ -50,7 +53,11 @@ const countdown = createCountdown({
 });
 // Countdown words are synthesised once at boot (cached wavs): the first rest after a restart is as fast as the others.
 speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)));
-const handler = makeHandler(DATA, manager, { onSetInfo: (info) => countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })) });
+const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1 });
+const handler = makeHandler(DATA, manager, {
+  onSetInfo: (info) => { sessions.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
+  onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
+});
 const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
 updates.start();
 const server = createServer([
@@ -61,10 +68,13 @@ const server = createServer([
   delayedRoutes({ dataDir: DATA, isAuthorized }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
+  sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),
   clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }) }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
-hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot()]);
+hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot(), { type: 'session', ...sessions.info() }]);
+scheduleSessionCleanup(DATA, sessions.activeId);
+sessions.resume();
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));
 process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { message: e?.message, stack: e?.stack }));

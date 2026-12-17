@@ -33,13 +33,18 @@ answers() { # $1 = text /ping must contain
 
 run() { docker compose up -d --no-build station; }
 
+# The release running now: rollback.sh goes back to it (a hand-built "dev" has no image to go back to).
+before=$(curl -fsS -m 2 "http://localhost:${port:-8090}/ping" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true)
+
 state installing
-docker pull "$IMAGE:$version" || { state failed; exit 1; }
+# Going back to a release this Pi already ran works offline: its image is still here (only dangling layers are pruned).
+docker pull "$IMAGE:$version" || docker image inspect "$IMAGE:$version" >/dev/null 2>&1 || { state failed; exit 1; }
 docker tag "$IMAGE:current" "$IMAGE:previous"
 docker tag "$IMAGE:$version" "$IMAGE:current"
 
 if run && answers "\"version\":\"$version\""; then
   state ok
+  if [[ $before =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $before != "$version" ]]; then echo "$before" >data/previous-version; fi
   docker image prune -f >/dev/null || true
 else
   echo "$version did not start, going back to the previous one" >&2

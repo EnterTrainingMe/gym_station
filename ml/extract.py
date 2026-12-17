@@ -8,14 +8,15 @@ movenet_pose_landmark_detector.dart: keep the three in step.
 """
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
 
-import cv2
 import numpy as np
 
-MODELS = pathlib.Path(__file__).resolve().parents[2] / "enter_training_me/assets/models"
+# MOVENET_DIR: where the station image keeps the model (ml/models); on the Mac the app's own copy is used.
+MODELS = pathlib.Path(os.environ.get("MOVENET_DIR") or pathlib.Path(__file__).resolve().parents[2] / "enter_training_me/assets/models")
 INTERVAL_MS = 100
 MAX_WIDTH = 480  # the app decodes stills at this width
 
@@ -125,6 +126,7 @@ class Detector:
 
 def extract(source, detector):
     """{durationMs, aspect, frames: [{t, p}], msPerFrame} for a video file or URL."""
+    import cv2  # only here: the station worker (station_pose.py) needs no OpenCV
     cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         raise RuntimeError(f"cannot open {source}")
