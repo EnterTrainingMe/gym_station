@@ -1,7 +1,7 @@
 import { cutFrom } from '../clips/clips.mjs';
 import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
-import { cleanPlayback, cleanPlayhead, cleanScreen, cleanSetInfo, defaultScreen, withLive } from '../screen/screen.mjs';
+import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, defaultScreen, withLive } from '../screen/screen.mjs';
 
 // See docs/protocol.md. Every message that concerns a camera carries cameraId. Failures carry a `code` (errors.mjs).
 
@@ -12,6 +12,7 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
   let playhead = []; // where each recording on screen is, as the display last said
+  let display = null; // {at, stats}: how the screen's videos were doing, as it last said
   const ids = () => manager.list().map((c) => c.id);
   // A camera added later, or removed while a pane shows it, must not leave the screen empty or pointing at nothing.
   const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids()[0]));
@@ -36,6 +37,12 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
       if (!panes) return;
       playhead = panes;
       return all({ type: 'playhead', panes });
+    }
+    if (msg.type === 'displayReport') { // for us, not for the phones
+      const r = cleanReport(msg);
+      if (r?.error) log(r.error.fatal ? 'error' : 'warn', 'display_error', r.error);
+      if (r?.stats) display = { at: Date.now(), stats: r.stats };
+      return;
     }
     // A frozen live view: the screen page reloads and gets the snapshot back.
     if (msg.type === 'refresh') return all({ type: 'refresh' });
@@ -74,5 +81,5 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
       } finally { set.release(); }
     }
   }
-  return Object.assign(handle, { snapshot });
+  return Object.assign(handle, { snapshot, display: () => display });
 }

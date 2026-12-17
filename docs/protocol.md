@@ -16,7 +16,7 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
 | station → client | `{type:"hello", boot}` | first message; a display that sees a new `boot` (station redeployed) reloads its page |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
-| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (see [Delayed view](#delayed-view-and-the-camera-clock)), kept when a set starts. The station validates, **keeps it** and replays it to every client that connects |
+| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?, debug?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (see [Delayed view](#delayed-view-and-the-camera-clock)), kept when a set starts; `debug:true` = the players' numbers (real delay, buffer, dropped frames, last error) on each pane. The station validates, **keeps it** and replays it to every client that connects |
 | station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
 | station → all | `{type:"say", text, lang}` | a word of the rest countdown, on its beat. Sent to everyone whether or not a speaker is connected; a phone that opted in speaks it with its own TTS (the display ignores it). Later live cues use the same message |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
@@ -82,7 +82,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `GET /sessions` | token | past sessions, newest first: `[{id, startedAt, endedAt?, active, sizeBytes, files:["<camera>/kp_<epochMs>.jsonl.gz"]}]` |
 | `GET /sessions/:id/events.jsonl` , `GET /sessions/:id/:camera/:file` | token | the data: events (`motion` per second, `setInfo`, `startSet/stopSet`, `clip`, `skip`, `cutFailed`, `stop`), and the keypoint files |
 | `DELETE /sessions/:id` | token | `409` while it runs |
-| `GET /diagnostics` | token | camera status + last 80 log lines |
+| `GET /diagnostics` | token | per camera: status, `video`, `buffer` (`segments`, `bufferedS`, `longestSegmentS`, `restarts`, `lastError`); `display` = the screen's last player numbers; the last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
 | `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB); `GET` also works on a clip that was never measured |
 | `POST /clips/import` | token | raw `video/mp4` body (≤ 300 MB; a set filmed by the phone): becomes a clip listed under camera `phone`, so it can be cast like any recording; `{clipId}` (201), `422 CLIP_CUT_FAILED` if unreadable |
@@ -95,6 +95,8 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
 `DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `INVALID_SPEAKER`, `SPEAKER_NOT_FOUND`, `SPEAKER_CONNECT_FAILED`, `SPEAKER_UNAVAILABLE`, `SPEAKER_MUTED`, `SPEECH_FAILED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.
+
+`{type:"displayReport", error?, stats?}` (display → station, not relayed): errors go to `station.jsonl` as `display_error`, numbers (every 10 s) to `GET /diagnostics`.
 
 `{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.
 

@@ -1,6 +1,6 @@
 import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
-import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats } from './screen/screenView.js';
+import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
@@ -72,6 +72,23 @@ function showSession(m) {
   b.classList.toggle('warn', !!m.warnings?.length);
   b.textContent = m.warnings?.length ? `● Session on, ${m.warnings.join(', ')}` : '● Session on: watching';
 }
+
+// Nobody reads this page's console: what goes wrong, and how the videos are doing, goes to the station (log + /diagnostics).
+const reported = new Set(); // one line per distinct error and time, not one per check
+function report(error) {
+  const key = JSON.stringify(error);
+  if (reported.has(key)) return;
+  if (reported.size > 200) reported.clear();
+  reported.add(key);
+  send({ type: 'displayReport', error });
+}
+addEventListener('error', (e) => report({ details: e.message, where: `${e.filename}:${e.lineno}` }));
+addEventListener('unhandledrejection', (e) => report({ details: String(e.reason?.message ?? e.reason), where: e.reason?.stack?.split('\n')[1]?.trim() }));
+setInterval(() => {
+  renderDebug();
+  for (const { lastError, cameraId, clipId } of liveStats()) if (lastError) report({ cameraId, clipId, ...lastError });
+}, 1000);
+setInterval(() => { const stats = liveStats(); if (stats.length) send({ type: 'displayReport', stats }); }, 10_000);
 
 // Tell the phone where the recordings are (only when it changes), for its slider and play/pause button.
 let told = '[]';

@@ -95,3 +95,12 @@ test('cleanSetInfo keeps tempo, complex format and wearables', () => {
   const i = cleanSetInfo({ exercise: 'Clean', tempo: '3 - 1 - 1 - 0', format: 'Clean + Jerk', wearables: 'Belt', junk: 1 });
   assert.deepEqual([i.tempo, i.format, i.wearables, i.junk], ['3 - 1 - 1 - 0', 'Clean + Jerk', 'Belt', undefined]);
 });
+
+test('a display report goes to the diagnostics, not to the phones', async () => {
+  const handle = makeHandler('/tmp', { list: () => [{ id: 'a' }] }), sent = [];
+  await handle({ type: 'displayReport', stats: [{ cameraId: 'a', delayS: 20 }], error: { details: 'stuck', fatal: true } }, (m) => sent.push(m));
+  assert.deepEqual(sent, []);
+  assert.equal(handle.display().stats[0].delayS, 20);
+  await handle({ type: 'displayReport', stats: 'x'.repeat(9000) }, () => {});
+  assert.equal(handle.display().stats[0].delayS, 20);
+});

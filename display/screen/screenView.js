@@ -16,7 +16,9 @@ function build(pane, ctx, together) {
   el.className = 'pane';
   const badge = document.createElement('div');
   badge.className = 'badge';
-  el.append(badge);
+  const debug = document.createElement('div');
+  debug.className = 'debug';
+  el.append(badge, debug);
   let player = null, overlay = null, live = null;
   if (pane.kind === 'live') el.append((live = liveView(pane.cameraId, delay, ctx.token)).el);
   else {
@@ -24,7 +26,7 @@ function build(pane, ctx, together) {
     el.append(player.video);
     overlay = attachOverlay(el, pane.clipId, player, ctx.token);
   }
-  return { key: keyOf(pane), el, badge, live, stop: () => { overlay?.stop(); live?.stop(); }, cameraId: pane.cameraId, clipId: pane.clipId, kind: pane.kind, player, overlay };
+  return { key: keyOf(pane), el, badge, debug, live, stop: () => { overlay?.stop(); live?.stop(); }, cameraId: pane.cameraId, clipId: pane.clipId, kind: pane.kind, player, overlay };
 }
 
 // The small live window over the recordings; rebuilt only when its camera changes (an iframe reconnects when moved).
@@ -45,6 +47,7 @@ export function renderScreen(screen, ctx) {
   delay = screen.delay ?? 0;
   root.dataset.n = screen.panes.length;
   for (const layer of ['pose', 'speed']) document.body.classList.toggle(`no-${layer}`, !!screen.hide?.includes(layer));
+  document.body.classList.toggle('show-debug', !!screen.debug);
   renderPip(screen.pip, ctx);
   const together = screen.panes.filter((p) => p.kind === 'clip').length >= 2;
   const fresh = new Set();
@@ -87,8 +90,17 @@ export function playback(command) {
 /** Where each recording on screen is (nothing for live panes). */
 export const playheads = () => shown.flatMap((s, i) => (s.player ? [{ pane: i, ...s.player.position() }] : []));
 
-/** How every delayed view is doing (real delay, buffer, stalls, last error). */
-export const liveStats = () => [...shown.map((s) => s.live), pipView].flatMap((l) => l?.stats?.() ?? []);
+/** How every delayed view (real delay, buffer, restarts, last error) and recording is doing. */
+export const liveStats = () => [...shown.map((s) => s.live ?? s.player), pipView].flatMap((l) => l?.stats?.() ?? []);
+
+/** The same numbers on each pane, when the phone asked for them (screen.debug). */
+export function renderDebug() {
+  if (!document.body.classList.contains('show-debug')) return;
+  for (const s of shown) {
+    const stats = (s.live ?? s.player)?.stats?.() ?? { live: 'WebRTC, no numbers' };
+    s.debug.textContent = Object.entries(stats).filter(([, v]) => v !== undefined).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n');
+  }
+}
 
 /** The phone measured a clip: draw it on the pane(s) showing it. */
 export function reloadOverlay(clipId) {

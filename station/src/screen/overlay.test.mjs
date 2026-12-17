@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frameAt } from '../../../display/overlay/clipOverlay.js';
+import { frameAt } from '../../../display/overlay/overlayView.js';
 
 test('the skeleton drawn is the nearest frame, none across a gap', () => {
   const frames = [[1], [1.1], [3]];

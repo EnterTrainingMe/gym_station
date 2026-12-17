@@ -61,7 +61,7 @@ const handler = makeHandler(DATA, manager, {
 const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
 updates.start();
 const server = createServer([
-  diagnosticsRoutes({ manager, isAuthorized, version: VERSION }),
+  diagnosticsRoutes({ manager, isAuthorized, version: VERSION, display: handler.display }),
   updateRoutes({ updates, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),

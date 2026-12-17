@@ -5,6 +5,7 @@ import { alignedTime, filmedTogether } from './align.js';
 
 export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   const video = document.createElement('video');
+  let failure; // why the recording does not play
   video.muted = true; video.playsInline = true;
   let range = null; // the set inside the clip, told by the overlay
   let videoStartMs = null; // when its first frame was filmed (station clock)
@@ -37,6 +38,7 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   video.onclick = toggle;
   video.src = `/clips/${encodeURIComponent(pane.clipId)}.mp4?token=${encodeURIComponent(token)}`;
+  video.addEventListener('error', () => { failure = { at: Date.now(), details: video.error?.message || `media error ${video.error?.code}`, fatal: true }; });
   if (!deferPlay) video.play().catch(() => {});
   // With several recordings on screen they start together: each waits (paused) until all can play, then all restart at once.
   const ready = new Promise((ok) => { if (video.readyState >= 3) ok(); else video.addEventListener('canplay', ok, { once: true }); });
@@ -76,6 +78,10 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
       const want = Math.min(Math.max(alignedTime(lead, me), 0), Math.max(0, me.duration - frame)), diff = me.t - want;
       if (Math.abs(diff) > 0.3) video.currentTime = want;
       else video.playbackRate = Math.abs(diff) < 0.02 ? base : base * (1 - Math.max(-0.25, Math.min(0.25, diff * 2)));
+    },
+    stats() {
+      const q = video.getVideoPlaybackQuality?.();
+      return { clipId: pane.clipId, t: Math.round(video.currentTime * 100) / 100, fps: Math.round(1 / frame), rate: Math.round(video.playbackRate * 100) / 100, led, dropped: q?.droppedVideoFrames ?? 0, frames: q?.totalVideoFrames ?? 0, ...(failure && { lastError: failure }) };
     },
     /** Leads again (or plays alone). */
     free() { led = false; },
