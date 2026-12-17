@@ -2,6 +2,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readdir, rm, mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { SEG, pickSegments } from '../buffer/segments.mjs';
 import { bufferDir } from '../buffer/ringBuffer.mjs';
 import { StationError, redact } from '../errors/errors.mjs';
@@ -48,6 +51,32 @@ export async function cutClip(dataDir, cameraId, fromMs, toMs) {
   // Sidecar for the phone's Recordings list: which camera, when the set started/ended.
   await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs }));
   return id;
+}
+
+export const MAX_IMPORT_BYTES = 300 * 1024 * 1024;
+
+/**
+ * A video that was NOT filmed by the station (a set recorded with the phone) becomes a clip, so the screen can play it
+ * like any other. [stream] = the raw mp4 (the phone uploads it). Listed under camera "phone".
+ */
+export async function importClip(dataDir, stream) {
+  await mkdir(`${dataDir}/clips`, { recursive: true });
+  const id = randomUUID(), file = clipPath(dataDir, id);
+  let size = 0;
+  const cap = new Transform({ transform(c, _e, done) { size += c.length; done(size > MAX_IMPORT_BYTES ? new StationError('INVALID_CAMERA', 'video too large', 413) : null, c); } });
+  try {
+    await pipeline(stream, cap, createWriteStream(file));
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    const durationS = Math.max(1, Math.round(Number(stdout) || 0));
+    await thumbnail(dataDir, id).catch(() => {});
+    const now = Date.now(); // endedAt - startedAt + PRE_S is the duration the listing reports
+    await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId: 'phone', startedAt: now, endedAt: now + Math.max(0, durationS - PRE_S) * 1000 }));
+    return id;
+  } catch (e) {
+    await deleteClip(dataDir, id);
+    if (e instanceof StationError) throw e;
+    throw new StationError('CLIP_CUT_FAILED', 'could not read that video', 422);
+  }
 }
 
 /** Deletes one clip (mp4 + sidecar). false when it was not there. */

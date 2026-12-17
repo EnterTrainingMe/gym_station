@@ -38,10 +38,15 @@ let hub = { broadcast: () => {} };
 const bluetooth = createBluetooth();
 const speakerSettings = await createSettings(DATA);
 const speech = createSpeech({ dataDir: DATA, settings: speakerSettings });
+const speakerOn = () => (speakerSettings.get().speaker ? bluetooth.connected(speakerSettings.get().speaker).then(Boolean, () => false) : false); // opt-in only
+// Every word is also sent to the phones ({type:'say'}): a phone that opted in speaks it with its own voice, so no speaker is needed.
 const countdown = createCountdown({
-  canSpeak: () => (speakerSettings.get().speaker ? bluetooth.connected(speakerSettings.get().speaker).then(Boolean, () => false) : false), // opt-in only
-  say: (text, lang) => speech.say(text, lang).catch((e) => log('warn', 'countdown_say_failed', { message: e.message })),
-  prepare: speech.prepare,
+  canSpeak: async () => true,
+  say: async (text, lang) => {
+    hub.broadcast({ type: 'say', text, lang });
+    if (await speakerOn()) speech.say(text, lang).catch((e) => log('warn', 'countdown_say_failed', { message: e.message }));
+  },
+  prepare: async (texts, lang) => { if (await speakerOn()) await speech.prepare(texts, lang); },
 });
 // Countdown words are synthesised once at boot (cached wavs): the first rest after a restart is as fast as the others.
 speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)));

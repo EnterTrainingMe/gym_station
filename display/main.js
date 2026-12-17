@@ -45,6 +45,7 @@ token = pair.token;
 await loadCameras();
 updates = createUpdateControl(() => token, () => {
   document.getElementById('devbadge').hidden = updates?.current() !== 'dev';
+  document.getElementById('version').textContent = updates?.current() ? `Gym Station ${updates.current()}` : '';
   controls?.refresh();
 });
 setInterval(loadCameras, 10_000); // keeps camera health fresh
