@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
 import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
 
-export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => async (req, res, u) => {
+export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
     return json(res, 200, await listClips(dataDir)), true;
@@ -17,15 +17,22 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => a
   const del = /^\/clips\/([0-9a-f-]{36})$/.exec(u.pathname);
   const jpg = /^\/clips\/([0-9a-f-]{36})\.jpg$/.exec(u.pathname);
   const over = /^\/clips\/([0-9a-f-]{36})\/overlay$/.exec(u.pathname);
-  if (!m && !del && !jpg && !over) return false;
+  const measure = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/analyze$/.exec(u.pathname);
+  if (!m && !del && !jpg && !over && !measure) return false;
   if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  if (measure) { // Measure / retry: replaces whatever was measured before, the phone's result included
+    if (!analysis) return json(res, 503, { code: 'ANALYSIS_UNAVAILABLE', message: 'this station does not measure' }), true;
+    if (!(await stat(clipPath(dataDir, measure[1])).catch(() => null))) return json(res, 404, { code: 'NO_FOOTAGE', message: 'clip not found (expired?)' }), true;
+    analysis.enqueue(measure[1], { force: true });
+    return json(res, 202, { ok: true }), true;
+  }
   if (over) {
     const id = over[1];
     const gone = () => json(res, 404, { code: 'NO_FOOTAGE', message: 'clip not found (expired?)' });
     if (req.method === 'PUT') {
       const body = await readJson(req, 1024 * 1024);
       if (!(await stat(clipPath(dataDir, id)).catch(() => null))) return gone(), true;
-      await writeFile(overlayPath(dataDir, id), JSON.stringify(body));
+      await writeFile(overlayPath(dataDir, id), JSON.stringify({ ...body, source: 'phone', savedAt: Date.now() })); // the phone's result wins over the station's
       onOverlay(id);
       return json(res, 200, { ok: true }), true;
     }

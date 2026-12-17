@@ -59,6 +59,16 @@ class Writer:
             self.file = None
 
 
+class StdoutWriter:
+    """--out -: one clip measured by the station (station/src/analysis): JSON lines on stdout, times = ms in the video."""
+
+    def write(self, t_ms, points):
+        sys.stdout.write(json.dumps({"t": round(t_ms), "p": points}, separators=(",", ":")) + "\n")
+
+    def close(self):
+        sys.stdout.flush()
+
+
 def run(stream, detector, writer, width, height):
     frame_bytes = width * height * 3
     n = 0
@@ -77,14 +87,14 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--width", type=int, required=True)
     ap.add_argument("--height", type=int, required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", required=True, help="a folder, or - for stdout")
     ap.add_argument("--camera", default="")
     ap.add_argument("--model", default="lightning")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--rotate-s", type=int, default=300)
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # finally: below closes the file
-    writer = Writer(a.out, {"v": 1, "camera": a.camera, "model": a.model, "aspect": a.width / a.height}, a.rotate_s)
+    writer = StdoutWriter() if a.out == "-" else Writer(a.out, {"v": 1, "camera": a.camera, "model": a.model, "aspect": a.width / a.height}, a.rotate_s)
     try:
         run(sys.stdin.buffer, extract.Detector(a.model, a.threads), writer, a.width, a.height)
     finally:

@@ -17,7 +17,8 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → client | `{type:"hello", boot}` | first message; a display that sees a new `boot` (station redeployed) reloads its page |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
 | phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?, debug?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (see [Delayed view](#delayed-view-and-the-camera-clock)), kept when a set starts; `debug:true` = the players' numbers (real delay, buffer, dropped frames, last error) on each pane. The station validates, **keeps it** and replays it to every client that connects |
-| station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
+| station → all | `{type:"overlay", clipId}` | measures were stored for that clip (by the station or the phone): the display redraws them |
+| station → all | `{type:"analysis", clipId, state, code?}` | the station's own measuring of a clip: `queued`, `running`, `done`, `failed` (+ `code`). See "Measuring on the station" |
 | station → all | `{type:"say", text, lang}` | a word of the rest countdown, on its beat. Sent to everyone whether or not a speaker is connected; a phone that opted in speaks it with its own TTS (the display ignores it). Later live cues use the same message |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
@@ -39,6 +40,15 @@ the timeline of the clip the **station** holds (the phone adds its trim offset, 
 `range` = the set inside the clip (the screen loops it). `measures` = `{summary?:{reps, meanVelocity, peakVelocity},
 series:[{t, v}], unit?}` (default `m/s`; bodyweight movements use `torso/s`). `pose` = `[[t, x1,y1 .. x12,y12]]`, 0..1 of the
 frame, `null` when unseen; joints: shoulders, elbows, wrists, hips, knees, ankles (left then right).
+
+**Measuring on the station** (`station/src/analysis/`): each clip filmed here (Stop, or a set the session cut) is measured here,
+one at a time, at low priority: skeleton (MoveNet, 10 fps) then bar speed (the phone's own engine, `vbt/`, every frame at 640 px),
+else hip speed. The result is the overlay above, with `source:"station"`. A result the phone `PUT`s gets `source:"phone"` and wins:
+the station only replaces it on `POST /clips/:id/analyze` (Measure / retry). State, timings and the engine's diagnostics are kept in
+`<id>.analysis.json` (survives a restart: a job cut by one is tried once more). Codes: `NOTHING_MEASURED` (nobody and no bar seen),
+`ANALYSIS_TIMEOUT` (5 min), `ANALYSIS_UNAVAILABLE` (engine missing), `ANALYSIS_FAILED`. To reproduce a reading on a computer:
+`node src/analysis/cli.mjs clip.mp4 [--bench]` (needs ffmpeg, `VBT_BIN`, `POSE_PYTHON`, `POSE_SCRIPT`, `MOVENET_DIR`).
+A delayed view draws each measured set of its camera at the moment it replays it (`display/overlay/delayedOverlay.js`).
 
 `GET /clips/:id/overlay` adds what the station knows itself: `videoStartMs` (epoch ms of the clip's first frame), `fps` (of the camera
 that filmed it) and, until the phone measured the clip, `range` = the part that was recorded (pre-roll included).
@@ -75,7 +85,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `POST /pair/code` | none | `{code}` (5 digits, shown on the Pi screen) -> `{token}`; 401 `UNAUTHORIZED` if wrong, 429 `RATE_LIMITED` after 5 wrong tries in a minute (whole station) |
 | `GET /cameras/:id/snapshot` | token | one JPEG of the live picture (via go2rtc, no extra Tapo session; ~1-2 s, waits for a keyframe): the phone's preview polls it |
 | `DELETE /clips/:id` | token | removes the clip and its metadata: `{ok, existed}` (idempotent) |
-| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
+| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, analysis?:{state, code?}}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /session` | token | `{on, id?, startedAt?, cameras?, warnings?}` |
 | `POST /session` | token | `{on: true\|false}`: start / stop the session (the visible switch); returns the same body. Idempotent |
@@ -84,7 +94,8 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `DELETE /sessions/:id` | token | `409` while it runs |
 | `GET /diagnostics` | token | per camera: status, `video`, `buffer` (`segments`, `bufferedS`, `longestSegmentS`, `restarts`, `lastError`); `display` = the screen's last player numbers; the last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
-| `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB); `GET` also works on a clip that was never measured |
+| `PUT` / `GET /clips/:id/overlay` | token | store / read what was measured (≤ 1 MB); `GET` also works on a clip that was never measured |
+| `POST /clips/:id/analyze` | token | measure it again on the station, replacing any earlier result: `202`; `404 NO_FOOTAGE`, `503 ANALYSIS_UNAVAILABLE` |
 | `POST /clips/import` | token | raw `video/mp4` body (≤ 300 MB; a set filmed by the phone): becomes a clip listed under camera `phone`, so it can be cast like any recording; `{clipId}` (201), `422 CLIP_CUT_FAILED` if unreadable |
 | `GET /clips/:id.jpg` | token | 320 px thumbnail (made at the cut, or on first request) |
 
@@ -93,10 +104,10 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 `CAMERA_UNREACHABLE` (nothing at that IP/port), `CAMERA_AUTH_FAILED` (camera account wrong), `CAMERA_STREAM_NOT_FOUND`
 (path), `CAMERA_TIMEOUT`, `STREAM_NOT_BUFFERING` (camera ok, station not recording), `FFMPEG_MISSING`, `NO_FOOTAGE`
 (clip range not buffered), `CLIP_CUT_FAILED`, `HOST_NOT_ALLOWED` (not a LAN address), `INVALID_CAMERA`,
-`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `INVALID_SPEAKER`, `SPEAKER_NOT_FOUND`, `SPEAKER_CONNECT_FAILED`, `SPEAKER_UNAVAILABLE`, `SPEAKER_MUTED`, `SPEECH_FAILED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
+`DUPLICATE_CAMERA`, `UNKNOWN_CAMERA`, `RATE_LIMITED`, `NO_UPDATE`, `UPDATE_BUSY`, `INVALID_SPEAKER`, `SPEAKER_NOT_FOUND`, `SPEAKER_CONNECT_FAILED`, `SPEAKER_UNAVAILABLE`, `SPEAKER_MUTED`, `SPEECH_FAILED`, `ANALYSIS_UNAVAILABLE`, `ANALYSIS_FAILED`, `ANALYSIS_TIMEOUT`, `NOTHING_MEASURED`, `UNAUTHORIZED`, `UNKNOWN`. The phone localizes by code; keep it in sync with
 `station/src/errors/errors.mjs` and `StationErrorCode` in the Flutter package.
 
-`{type:"displayReport", error?, stats?}` (display → station, not relayed): errors go to `station.jsonl` as `display_error`, numbers (every 10 s) to `GET /diagnostics`.
+`{type:"displayReport", error?, stats?}` (display → station, not relayed): errors go to `station.jsonl` as `display_error`, numbers (every 10 s) to `GET /diagnostics`, which also lists the station's last 10 measuring jobs (`analysis`).
 
 `{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.
 

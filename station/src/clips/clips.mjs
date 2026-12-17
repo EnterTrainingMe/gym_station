@@ -16,6 +16,7 @@ export const clipPath = (dataDir, id) => `${dataDir}/clips/${id}.mp4`;
 export const thumbPath = (dataDir, id) => `${dataDir}/clips/${id}.jpg`;
 // What the phone measured on the clip (skeleton, speed curve): drawn by the display. Not `<id>.json`, the listing sidecar.
 export const overlayPath = (dataDir, id) => `${dataDir}/clips/${id}.overlay.json`;
+export const analysisPath = (dataDir, id) => `${dataDir}/clips/${id}.analysis.json`; // the station's own measuring: src/analysis/
 
 /** The clip's thumbnail, made on first use. A frame just after the 2 s pre-roll (the start for a shorter clip). */
 export async function thumbnail(dataDir, id) {
@@ -108,10 +109,11 @@ export async function deleteClip(dataDir, id) {
   await rm(`${dataDir}/clips/${id}.json`, { force: true });
   await rm(thumbPath(dataDir, id), { force: true });
   await rm(overlayPath(dataDir, id), { force: true });
+  await rm(analysisPath(dataDir, id), { force: true });
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?}]. Clips without a sidecar are skipped. */
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. */
 export async function listClips(dataDir, limit = 40) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
@@ -120,7 +122,8 @@ export async function listClips(dataDir, limit = 40) {
     try {
       const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
       const mp4 = await stat(clipPath(dataDir, m[1]));
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }) });
+      const a = await readFile(analysisPath(dataDir, m[1]), 'utf8').then(JSON.parse).catch(() => null);
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);

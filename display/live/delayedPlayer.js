@@ -81,7 +81,8 @@ export function delayedPlayer(cameraId, delay, token) {
     el,
     setDelay(s) { if (s !== delay) { delay = s; onTimeSince = Date.now(); tick(); } },
     /** Wall-clock ms of the picture on screen, or null: what a measured set is drawn against. */
-    wallMs: () => wallAt(frags, video.currentTime),
+    video,
+    wallMs: (t = video.currentTime) => wallAt(frags, t), // when the frame at media time t was filmed
     stats() {
       const shown = wallAt(frags, video.currentTime), q = video.getVideoPlaybackQuality?.(), b = video.buffered;
       return { cameraId, wantedDelayS: delay, delayS: shown === null ? null : Math.round((Date.now() - shown) / 100) / 10, bufferedS: b.length ? Math.round((b.end(b.length - 1) - video.currentTime) * 10) / 10 : 0,

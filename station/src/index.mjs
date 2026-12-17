@@ -24,6 +24,7 @@ import { sessionRoutes } from './session/routes.mjs';
 import { scheduleSessionCleanup } from './session/cleanup.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
+import { createAnalysis } from './analysis/analysis.mjs';
 
 const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = 'dev',
   DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
@@ -53,15 +54,19 @@ const countdown = createCountdown({
 });
 // Countdown words are synthesised once at boot (cached wavs): the first rest after a restart is as fast as the others.
 speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)));
-const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1 });
+// Each set filmed here is measured here (skeleton + bar speed, src/analysis/), one at a time.
+const analysis = createAnalysis({ dataDir: DATA, broadcast: (m) => hub.broadcast(m) });
+const measureClip = (clipId) => analysis.enqueue(clipId);
+const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip });
 const handler = makeHandler(DATA, manager, {
   onSetInfo: (info) => { sessions.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
+  onClip: measureClip,
 });
 const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
 updates.start();
 const server = createServer([
-  diagnosticsRoutes({ manager, isAuthorized, version: VERSION, display: handler.display }),
+  diagnosticsRoutes({ manager, isAuthorized, version: VERSION, display: handler.display, analysis: analysis.stats }),
   updateRoutes({ updates, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
@@ -69,12 +74,13 @@ const server = createServer([
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),
-  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }) }),
+  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
 hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot(), { type: 'session', ...sessions.info() }]);
 scheduleSessionCleanup(DATA, sessions.activeId);
 sessions.resume();
+analysis.resume();
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));
 process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { message: e?.message, stack: e?.stack }));

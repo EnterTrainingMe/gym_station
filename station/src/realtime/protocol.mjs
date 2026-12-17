@@ -7,7 +7,7 @@ import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, d
 
 const HOLD_BEFORE_MS = 10_000; // the pre-roll and the segment it falls in
 
-export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = {}) {
   const startedAt = new Map(); // cameraId -> {at: epoch ms of startSet, release: lets the ring forget that footage}
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -73,7 +73,7 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual } = {}) {
       startedAt.delete(msg.cameraId);
       onManual?.(msg.cameraId, 'stop');
       all({ type: 'recording', cameraId: msg.cameraId, on: false });
-      try { all({ type: 'clipReady', cameraId: msg.cameraId, clipId: await cutFrom(manager)(dataDir, msg.cameraId, set.at, Date.now()) }); }
+      try { const clipId = await cutFrom(manager)(dataDir, msg.cameraId, set.at, Date.now()); all({ type: 'clipReady', cameraId: msg.cameraId, clipId }); onClip?.(clipId); }
       catch (e) {
         const code = e instanceof StationError ? e.code : 'UNKNOWN';
         log('error', 'clip_failed', { cameraId: msg.cameraId, code, message: e.message });

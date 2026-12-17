@@ -1,0 +1,7 @@
+name: etm_video_metrics
+publish_to: none
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+dependencies:
+  collection: ^1.19.0
+  meta: ^1.16.0

@@ -19,7 +19,7 @@ const MANUAL_SLACK_MS = 20_000;
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
   const root = `${dataDir}/sessions`;
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
@@ -53,6 +53,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
         const clipId = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, sessionId: sess.id, activeS: iv.activeS });
         sess.queue.push(JSON.stringify({ t: now(), type: 'clip', cameraId, clipId, fromMs, toMs, activeS: iv.activeS }));
         broadcast({ type: 'autoClip', cameraId, clipId });
+        onClip(clipId);
         await sweepAutoClips(dataDir);
       } catch (e) {
         log('warn', 'auto_clip_failed', { cameraId, code: e.code, message: e.message });

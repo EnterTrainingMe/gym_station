@@ -37,3 +37,12 @@ test('two cameras of one set line up on the clock, two different sets on their s
   assert.equal(alignedTime(a, b), 6.5);
   assert.equal(alignedTime(a, { ...b, videoStartMs: T + 300_000 }), 7);
 });
+
+test('a delayed view draws the set filmed at the moment it shows, the latest when two overlap', async () => {
+  const { setAt } = await import('../../../display/overlay/setAt.js');
+  const a = { videoStartMs: 1000, durationS: 10 }, b = { videoStartMs: 5000, durationS: 10 };
+  assert.equal(setAt([a, b], 2000), a);
+  assert.equal(setAt([a, b], 6000), b);
+  assert.equal(setAt([a, b], 16000), null);
+  assert.equal(setAt([a], null), null);
+});

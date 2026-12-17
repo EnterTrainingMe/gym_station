@@ -1,6 +1,7 @@
 import { liveView } from '../live/liveView.js';
 import { clipPlayer } from '../playback/clipPlayer.js';
 import { attachOverlay } from '../overlay/clipOverlay.js';
+import { attachDelayedOverlay } from '../overlay/delayedOverlay.js';
 
 // The screen = 1 to 4 panes (docs/protocol.md `screen`). A pane that did not change is left alone (a live player must
 // not reload because the OTHER pane changed); a changed one is rebuilt.
@@ -20,7 +21,10 @@ function build(pane, ctx, together) {
   debug.className = 'debug';
   el.append(badge, debug);
   let player = null, overlay = null, live = null;
-  if (pane.kind === 'live') el.append((live = liveView(pane.cameraId, delay, ctx.token)).el);
+  if (pane.kind === 'live') {
+    el.append((live = liveView(pane.cameraId, delay, ctx.token)).el);
+    if (live.wallMs) overlay = attachDelayedOverlay(el, live, pane.cameraId, ctx.token); // a delayed view draws the sets it replays
+  }
   else {
     player = clipPlayer(pane, ctx.token, { deferPlay: together });
     el.append(player.video);
@@ -102,9 +106,9 @@ export function renderDebug() {
   }
 }
 
-/** The phone measured a clip: draw it on the pane(s) showing it. */
+/** A clip was measured (by the station or the phone): draw it on the pane(s) showing it, and on the delayed views. */
 export function reloadOverlay(clipId) {
-  for (const s of shown) if (s.clipId === clipId) s.overlay?.reload();
+  for (const s of shown) if (s.clipId === clipId || s.kind === 'live') s.overlay?.reload();
 }
 
 // Recordings of one set (two cameras) must show the same moment: the first one leads, the others catch up with it

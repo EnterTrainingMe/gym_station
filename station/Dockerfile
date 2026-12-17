@@ -1,3 +1,12 @@
+# The phone's VBT engine (vbt/, copied by vbt/sync.sh), compiled for the Pi: the station measures its own clips.
+FROM --platform=$BUILDPLATFORM dart:stable AS vbt
+ARG TARGETARCH
+WORKDIR /vbt
+COPY vbt/pubspec.yaml ./
+RUN dart pub get
+COPY vbt/ ./
+RUN dart compile exe bin/station_vbt.dart --target-os linux --target-arch ${TARGETARCH:-arm64} -o /vbt/station_vbt
+
 FROM node:22-slim
 # bluez: bluetoothctl (talks to the host's bluetoothd over the mounted D-Bus); pipewire-bin: pw-play (plays into the host's PipeWire)
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg bluez pipewire-bin curl ca-certificates python3 python3-venv && rm -rf /var/lib/apt/lists/*
@@ -13,6 +22,7 @@ RUN node -e 'const fs=require("fs"),f="/opt/voices/fr.onnx.json",d=JSON.parse(fs
 RUN python3 -m venv /opt/pose && /opt/pose/bin/pip install --no-cache-dir ai-edge-litert numpy
 COPY ml/extract.py ml/station_pose.py /app/ml/
 COPY ml/models/ /app/ml/models/
+COPY --from=vbt /vbt/station_vbt /app/vbt/station_vbt
 WORKDIR /app/station
 COPY station/package.json ./
 RUN npm install --omit=dev

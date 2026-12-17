@@ -17,7 +17,8 @@ needed to correct the next set while learning from the previous ones: direct fee
    shows it as a hint for the next set.
 6. **Measure anything, with or without a bar**: bar speed (VBT) needs a plate/bar; for **bodyweight** movements (air squat is the
    easiest way to debug a movement) the numbers come from the body keypoints (hip speed, reps, tempo).
-7. **Measures stay on the phone**: nothing is uploaded to get numbers; upload is only for sharing/review.
+7. **Measures stay at home**: nothing is uploaded to get numbers; upload is only for sharing/review. **Since 2026-12-17 the Pi
+   measures its own clips first** (same engine as the phone, `vbt/`); the phone is the fallback and the place to mark a plate by hand.
    **Exception (decided 2026-12-14): hands-off logging runs on the Pi 5** (find the set, check the exercise, count reps),
    with a phone option if the Pi is too slow. Data and evaluation: `ml/README.md`; findings and open ideas: `detection-notes.md`.
 
