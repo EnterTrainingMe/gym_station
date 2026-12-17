@@ -52,9 +52,10 @@ export function attachOverlay(el, clipId, player, token) {
     stopChart();
     box.hidden = !o.measures?.series?.length;
     stopChart = box.hidden ? () => {} : drawMeasures(box, o.measures, video);
+    player.setSource(o);
     player.setRange(o.range);
   }
-  reload();
+  const loaded = reload();
 
-  return { reload, stop: () => { stopped = true; cancelAnimationFrame(raf); stopChart(); } };
+  return { reload, loaded, stop: () => { stopped = true; cancelAnimationFrame(raf); stopChart(); } };
 }

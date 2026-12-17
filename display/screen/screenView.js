@@ -1,4 +1,4 @@
-import { liveElement } from '../live/liveView.js';
+import { liveView } from '../live/liveView.js';
 import { clipPlayer } from '../playback/clipPlayer.js';
 import { attachOverlay } from '../overlay/clipOverlay.js';
 
@@ -8,32 +8,35 @@ const root = document.getElementById('screen');
 let shown = []; // [{key, el, stop, cameraId}]
 
 let delay = 0; // screen.delay: live panes play that many seconds behind
-const keyOf = (p) => JSON.stringify(p) + (p.kind === 'live' ? `@${delay}` : '');
+const keyOf = (p) => JSON.stringify(p) + (p.kind === 'live' && delay > 0 ? '@delayed' : ''); // another delay = the same player, moved
+const badgeOf = (pane, ctx) => (pane.kind === 'live' ? ctx.cameraName(pane.cameraId) + (delay > 0 ? ` · −${delay} s` : '') : (pane.label ?? ctx.cameraName(pane.cameraId) ?? ''));
 
 function build(pane, ctx, together) {
   const el = document.createElement('div');
   el.className = 'pane';
   const badge = document.createElement('div');
   badge.className = 'badge';
-  badge.textContent = pane.kind === 'live' ? ctx.cameraName(pane.cameraId) + (delay > 0 ? ` · −${delay} s` : '') : (pane.label ?? ctx.cameraName(pane.cameraId) ?? '');
   el.append(badge);
-  let player = null, overlay = null;
-  if (pane.kind === 'live') el.append(liveElement(pane.cameraId, delay, ctx.token));
+  let player = null, overlay = null, live = null;
+  if (pane.kind === 'live') el.append((live = liveView(pane.cameraId, delay, ctx.token)).el);
   else {
     player = clipPlayer(pane, ctx.token, { deferPlay: together });
     el.append(player.video);
     overlay = attachOverlay(el, pane.clipId, player, ctx.token);
   }
-  return { key: keyOf(pane), el, stop: () => overlay?.stop(), cameraId: pane.cameraId, clipId: pane.clipId, kind: pane.kind, player, overlay };
+  return { key: keyOf(pane), el, badge, live, stop: () => { overlay?.stop(); live?.stop(); }, cameraId: pane.cameraId, clipId: pane.clipId, kind: pane.kind, player, overlay };
 }
 
 // The small live window over the recordings; rebuilt only when its camera changes (an iframe reconnects when moved).
 const pip = document.getElementById('pip');
+let pipView = null;
 function renderPip(cameraId, ctx) {
-  const want = cameraId ? `${cameraId}@${delay}` : '';
-  if (pip.dataset.camera === want) return;
+  const want = cameraId ? `${cameraId}@${delay > 0}` : '';
+  if (pip.dataset.camera === want) return void pipView?.setDelay?.(delay);
+  pipView?.stop();
+  pipView = cameraId ? liveView(cameraId, delay, ctx.token) : null;
   pip.dataset.camera = want;
-  pip.replaceChildren(...(cameraId ? [liveElement(cameraId, delay, ctx.token)] : []));
+  pip.replaceChildren(...(pipView ? [pipView.el] : []));
   pip.hidden = !cameraId;
 }
 
@@ -56,13 +59,14 @@ export function renderScreen(screen, ctx) {
   // Only move what is not in place: re-inserting an iframe reloads it (the live view would reconnect at every render).
   next.forEach((n, i) => { if (root.children[i] !== n.el) root.insertBefore(n.el, root.children[i] ?? null); });
   shown = next;
+  next.forEach((n, i) => { n.live?.setDelay?.(delay); n.badge.textContent = badgeOf(screen.panes[i], ctx); });
   if (together && next.some((s) => fresh.has(s))) startTogether(next.filter((s) => s.player));
 }
 
 // Several recordings (a bench set from two cameras): all wait until every one can play, then start at the same instant.
 async function startTogether(group) {
   group.forEach((s) => s.player.video.pause());
-  await Promise.all(group.map((s) => s.player.ready));
+  await Promise.all(group.flatMap((s) => [s.player.ready, s.overlay.loaded])); // loaded: which part is the set, and when it was filmed
   await Promise.all(group.map((s) => s.player.seekStart()));
   if (shown.some((s) => group.includes(s))) group.forEach((s) => s.player.video.play().catch(() => {}));
 }
@@ -83,6 +87,9 @@ export function playback(command) {
 /** Where each recording on screen is (nothing for live panes). */
 export const playheads = () => shown.flatMap((s, i) => (s.player ? [{ pane: i, ...s.player.position() }] : []));
 
+/** How every delayed view is doing (real delay, buffer, stalls, last error). */
+export const liveStats = () => [...shown.map((s) => s.live), pipView].flatMap((l) => l?.stats?.() ?? []);
+
 /** The phone measured a clip: draw it on the pane(s) showing it. */
 export function reloadOverlay(clipId) {
   for (const s of shown) if (s.clipId === clipId) s.overlay?.reload();
@@ -93,6 +100,7 @@ export function reloadOverlay(clipId) {
 setInterval(() => {
   const players = shown.filter((s) => s.player).map((s) => s.player);
   if (players.length < 2 || players[0].video.paused) return;
-  const rel = players[0].offset();
-  players.slice(1).forEach((p) => p.follow(rel));
+  players[0].free();
+  const lead = players[0].place();
+  players.slice(1).forEach((p) => p.follow(lead));
 }, 200);

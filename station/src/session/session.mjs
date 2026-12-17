@@ -3,7 +3,7 @@ import { ActivityTracker, hintScale } from './activity.mjs';
 import { startWatcher } from './watcher.mjs';
 import { sweepAutoClips } from './cleanup.mjs';
 import { restreamUrl } from '../live/go2rtc.mjs';
-import { cutClip } from '../clips/clips.mjs';
+import { cutFrom } from '../clips/clips.mjs';
 import { log } from '../logging/log.mjs';
 
 const GB = 1024 ** 3;
@@ -19,7 +19,7 @@ const MANUAL_SLACK_MS = 20_000;
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, cut = cutClip, watch = startWatcher, source = restreamUrl, now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
   const root = `${dataDir}/sessions`;
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 

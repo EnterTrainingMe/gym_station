@@ -32,7 +32,7 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/setup` | LAN scan for RTSP devices, camera probe (tells login / network / path errors apart) |
 | `station/src/pairing` | QR payload + SVG, loopback-only `/pair/info` |
 | `station/src/live` | go2rtc: one RTSP session per Tapo, WebRTC + re-stream |
-| `station/src/buffer` | per-camera ffmpeg ring buffer (3 min of 2 s segments) |
+| `station/src/buffer` | per-camera ffmpeg ring buffer (3 min) + the index that dates every segment, delayed view |
 | `station/src/session` | the session: motion per second -> only the sets are kept as clips, keypoints of everything ([protocol](docs/protocol.md#session-watching-without-being-asked)) |
 | `station/src/clips` | cut a clip from the buffer, clip download, cleanup |
 | `station/src/realtime` | WebSocket hub (phone/display roles) + message handling ([protocol](docs/protocol.md)) |
@@ -78,7 +78,8 @@ Operated from the phone only (`/speaker/*`, [protocol](docs/protocol.md)). The c
 (compose mounts `/run/dbus` and `/run/user/1000`, uid 1000 = the Pi user) and bundles piper voices (en, fr). **Not carried by an
 update**: after the first release with it, rsync `docker-compose.yml` to the Pi and `docker compose up -d` there once.
 
-Tests: `cd station && npm install && npm test`. Rep counting data and evaluation: [ml/README.md](ml/README.md).
+Tests: `cd station && npm install && npm test` (with ffmpeg installed they also run a real buffer and clip). Without a camera: `DATA=/tmp/gs RESTREAM=/folder node src/index.mjs`
+plays `/folder/<camera id>` (a video file) as that camera. Rep counting data and evaluation: [ml/README.md](ml/README.md).
 
 ## Security
 The token (data/token) is the only secret on the LAN. It is shown only as a QR on the Pi's own screen (`/pair/info`

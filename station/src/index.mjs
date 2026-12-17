@@ -65,7 +65,7 @@ const server = createServer([
   updateRoutes({ updates, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
-  delayedRoutes({ dataDir: DATA, isAuthorized }),
+  delayedRoutes({ ringOf: manager.ring, isAuthorized }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),

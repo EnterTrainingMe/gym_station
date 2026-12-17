@@ -45,4 +45,5 @@ export function keepStreamsRegistered(getCameras) {
 }
 
 // Where ffmpeg reads the single re-streamed session of a camera.
-export const restreamUrl = (id) => `rtsp://127.0.0.1:8554/${id}`;
+// RESTREAM=/a/folder plays the file named like the camera instead (development without a camera).
+export const restreamUrl = (id) => `${process.env.RESTREAM ?? 'rtsp://127.0.0.1:8554'}/${id}`;

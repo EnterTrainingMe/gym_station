@@ -1,17 +1,22 @@
 // A recording as a <video> (muted: the camera hears the screen's speakers). range = {start, end} in seconds of the clip:
 // loop only the set instead of the whole clip. `video` is what the measures chart follows (currentTime).
 // Transport (docs/protocol.md `playback`): pause, rewind, seek and frame step, from the phone (or a click: pause).
+import { alignedTime, filmedTogether } from './align.js';
+
 export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true;
   let range = null; // the set inside the clip, told by the overlay
+  let videoStartMs = null; // when its first frame was filmed (station clock)
+  let led = false; // held to another recording of the same moment: that one's loop rules, not this one's
   let base = 1; // the speed the phone asked for; sync nudges the real rate around it
   video.loop = true;
   const start = () => range?.start ?? 0;
   const end = () => range?.end ?? (video.duration || 0);
 
-  // The clip's real frame duration and the time of the frame on screen, learnt from the frames as they are shown.
-  let frame = 1 / 15, shown = 0, last = null;
+  // The clip's real frame duration (first the camera's saved rate, then learnt from the frames as they are shown) and the
+  // time of the frame on screen.
+  let frame = 1 / 30, shown = 0, last = null;
   const deltas = [];
   const onFrame = (_, m) => {
     const d = last && (m.mediaTime - last.mediaTime) / (m.presentedFrames - last.presentedFrames);
@@ -26,7 +31,7 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
   video.requestVideoFrameCallback(onFrame);
 
   const seek = (t) => { video.currentTime = Math.min(Math.max(t, start()), Math.max(start(), end() - frame / 2)); };
-  const toRange = () => { if (range && (video.currentTime < range.start - 0.05 || video.currentTime >= range.end)) video.currentTime = range.start; };
+  const toRange = () => { if (!led && range && (video.currentTime < range.start - 0.05 || video.currentTime >= range.end)) video.currentTime = range.start; };
   video.onloadedmetadata = toRange;
   video.ontimeupdate = () => { if (!video.paused) toRange(); };
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
@@ -43,6 +48,8 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
     seekStart() {
       return new Promise((ok) => { video.addEventListener('seeked', ok, { once: true }); video.currentTime = start(); setTimeout(ok, 1500); });
     },
+    /** What the station knows of the clip: when it was filmed and by how fast a camera. */
+    setSource({ videoStartMs: at, fps }) { videoStartMs = at ?? null; if (fps > 0 && !deltas.length) frame = 1 / fps; },
     setRange(r) {
       range = Number.isFinite(r?.start) && Number.isFinite(r?.end) && r.end > r.start ? r : null;
       video.loop = !range;
@@ -60,15 +67,18 @@ export function clipPlayer(pane, token, { deferPlay = false } = {}) {
         shown = video.currentTime - frame / 2; // so two quick taps are two frames, before the new frame is shown
       }
     },
-    /** Seconds into the set (clip time minus the range start): what two recordings of one set must share. */
-    offset: () => video.currentTime - start(),
-    /** Keep up with the lead recording at [rel] s into its set: small gap = speed up/slow down, big gap = jump. */
-    follow(rel) {
+    place: () => ({ t: video.currentTime, start: start(), videoStartMs, duration: video.duration || 0 }),
+    /** Keep up with the [lead] recording (its place()): small gap = speed up/slow down, big gap = jump. */
+    follow(lead) {
+      const me = { t: video.currentTime, start: start(), videoStartMs, duration: video.duration || 0 };
+      led = filmedTogether(lead, me);
       if (video.paused || video.seeking) return;
-      const diff = video.currentTime - start() - rel;
-      if (Math.abs(diff) > 0.3) seek(start() + rel);
+      const want = Math.min(Math.max(alignedTime(lead, me), 0), Math.max(0, me.duration - frame)), diff = me.t - want;
+      if (Math.abs(diff) > 0.3) video.currentTime = want;
       else video.playbackRate = Math.abs(diff) < 0.02 ? base : base * (1 - Math.max(-0.25, Math.min(0.25, diff * 2)));
     },
+    /** Leads again (or plays alone). */
+    free() { led = false; },
     position: () => ({ t: Math.round(video.currentTime * 1000) / 1000, start: start(), end: end(), paused: video.paused }),
   };
 }

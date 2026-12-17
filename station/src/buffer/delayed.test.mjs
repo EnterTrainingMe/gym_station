@@ -1,25 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { delayedPlaylist } from './delayed.mjs';
+import { ringPlaylist } from './delayed.mjs';
 
-const names = Array.from({ length: 30 }, (_, i) => `seg_${1000 + i * 2}.ts`); // 1000..1058
-const url = (s) => `u/${s}`;
+const T = Date.UTC(2026, 11, 17, 20);
+const seg = (seq, run = 0, durS = 2) => ({ seq, run, name: `s${seq}.ts`, startMs: T + seq * 2000, durS });
+const url = (s) => `u/${s.seq}`;
+const numbered = (p) => { const l = p.split('\n'), first = Number(/SEQUENCE:(\d+)/.exec(p)[1]); return l.filter((x) => x.startsWith('u/')).map((u, i) => [u, first + i]); };
 
-test('the playlist ends delayS seconds in the past and only lists finished segments', () => {
-  const p = delayedPlaylist(names, 1060, 20, url); // edge = 1040: last whole segment starts at 1038
-  const uris = p.split('\n').filter((l) => l.startsWith('u/'));
-  assert.deepEqual(uris, ['u/1024', 'u/1026', 'u/1028', 'u/1030', 'u/1032', 'u/1034', 'u/1036', 'u/1038']);
-  assert.match(p, /#EXT-X-MEDIA-SEQUENCE:1024/);
-  assert.ok(!p.includes('ENDLIST')); // live: the player keeps asking for more
+test('a segment keeps its number when the playlist slides (hls.js matches refreshes by number)', () => {
+  const all = Array.from({ length: 10 }, (_, i) => seg(i));
+  const before = new Map(numbered(ringPlaylist(all.slice(0, 8), url)));
+  for (const [uri, n] of numbered(ringPlaylist(all.slice(2, 10), url))) if (before.has(uri)) assert.equal(n, before.get(uri));
 });
 
-test('nothing that old yet -> null', () => {
-  assert.equal(delayedPlaylist(names, 1060, 120, url), null);
-  assert.equal(delayedPlaylist([], 1060, 10, url), null);
+test('live, dated, with the real lengths', () => {
+  const p = ringPlaylist([seg(5), seg(6, 0, 4.066)], url);
+  assert.match(p, /#EXT-X-TARGETDURATION:5\n/); // never shorter than a segment
+  assert.match(p, /#EXT-X-PROGRAM-DATE-TIME:2026-12-17T20:00:12\.000Z\n#EXTINF:4\.066,\nu\/6/);
+  assert.ok(!p.includes('ENDLIST'));
+  assert.equal(ringPlaylist([], url), null);
 });
 
-test('a segment still being written (long keyframe interval) is never listed', () => {
-  const long = ['seg_1000.ts', 'seg_1002.ts', 'seg_1008.ts']; // 1002 lasts 6 s
-  const p = delayedPlaylist(long, 1020, 15, url); // edge 1005: 1002 has not ended yet
-  assert.deepEqual(p.split('\n').filter((l) => l.startsWith('u/')), ['u/1000']);
+test('an ffmpeg restart is a discontinuity, counted once it slid out', () => {
+  const p = ringPlaylist([seg(1, 0), seg(2, 1)], url);
+  assert.match(p, /DISCONTINUITY-SEQUENCE:0/);
+  assert.equal(p.match(/#EXT-X-DISCONTINUITY\n/g).length, 1);
+  assert.match(ringPlaylist([seg(2, 1)], url), /DISCONTINUITY-SEQUENCE:1/);
 });

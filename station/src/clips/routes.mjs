@@ -1,7 +1,7 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
-import { clipPath, listClips, deleteClip, thumbnail, overlayPath, importClip } from './clips.mjs';
+import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
 
 export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
@@ -29,12 +29,8 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {} }) => a
       onOverlay(id);
       return json(res, 200, { ok: true }), true;
     }
-    try {
-      const file = overlayPath(dataDir, id);
-      const { size } = await stat(file);
-      res.writeHead(200, { 'content-type': 'application/json', 'content-length': size, 'cache-control': 'no-store' });
-      createReadStream(file).pipe(res);
-    } catch { gone(); }
+    const body = await overlayOf(dataDir, id);
+    body ? json(res, 200, body) : gone();
     return true;
   }
   if (del && req.method === 'DELETE') return json(res, 200, { ok: true, existed: await deleteClip(dataDir, del[1]) }), true;

@@ -26,6 +26,9 @@ needed to correct the next set while learning from the previous ones: direct fee
 - **Live feedback during the set** (coach cues spoken / shown while the user lifts). The current live coach cues do not work
   well yet; this builds on the same screen channel (`setInfo.hint` live) once they are reliable.
 - Wake word to start/stop a set; auto-logging by video (exercise classification, rep count, weight detection).
+- **Club / competition mode** (idea 2026-12-17, postponed: today's use is one private home gym): every member joins from their own phone and gets
+  their own lifts. Ready for it: each clip has an exact time, camera and frame rate. Missing: who lifted (claim by time and platform, or a start
+  list in competition), consent to be filmed, guest access without the station token, access from outside the LAN. See `commercial-direction.md` (branch `docs/commercial-direction`).
 - Synchronised play/pause/scrub of two panes; 4-pane grid; drawing/annotations on the screen.
 
 ## Where it lives

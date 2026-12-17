@@ -1,10 +1,12 @@
 import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
-import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay } from './screen/screenView.js';
+import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
 import { createUpdateControl } from './controls/updateControl.js';
+
+window.liveStats = liveStats; // for the browser console
 
 let token = '', pair = null, cameras = [], phones = 0, showPair = false, dismissed = false, setupVisible = false;
 let screen = null, link = null, boot = null;

@@ -10,3 +10,9 @@ test('refresh is relayed to everyone, and a recording in progress is part of the
   await handle({ type: 'startSet', cameraId: 'cam' }, () => {});
   assert.ok(handle.snapshot().some((m) => m.type === 'recording' && m.cameraId === 'cam' && m.on));
 });
+
+test('stop without a recording (the station restarted) is answered, not ignored', async () => {
+  const handle = makeHandler('/nowhere', { list: () => [{ id: 'cam' }], statusOf: async () => ({ status: 'online' }) }), sent = [];
+  await handle({ type: 'stopSet', cameraId: 'cam' }, (m) => sent.push(m));
+  assert.deepEqual(sent.map((m) => [m.type, m.code]), [['clipFailed', 'NO_FOOTAGE']]);
+});

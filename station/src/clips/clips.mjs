@@ -5,8 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import { SEG, pickSegments } from '../buffer/segments.mjs';
-import { bufferDir } from '../buffer/ringBuffer.mjs';
 import { StationError, redact } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
 
@@ -29,30 +27,52 @@ export async function thumbnail(dataDir, id) {
   return out;
 }
 
-// Waits for the segment holding `to` to close (unless it is long closed), then concat + trim (copy => keyframe-aligned).
-// [meta] goes into the sidecar: the session cutter marks its clips {auto: true, sessionId}.
-export async function cutClip(dataDir, cameraId, fromMs, toMs, meta = {}) {
+/**
+ * Cuts [fromMs, toMs] (plus the pre-roll) out of [ring], on whole segments: nothing is lost to a keyframe, and the moment
+ * the video starts is known exactly (`videoStartMs`): two cameras, or the delayed view, can be lined up with it.
+ * [meta] goes into the sidecar: the session cutter marks its clips {auto: true, sessionId}.
+ */
+export async function cutClip(dataDir, ring, fromMs, toMs, meta = {}) {
+  if (!ring) throw new StationError('NO_FOOTAGE', 'that camera is gone');
+  const { cameraId } = ring;
   await mkdir(`${dataDir}/clips`, { recursive: true });
-  const closedFor = Date.now() - toMs;
-  if (closedFor < (SEG + 1) * 1000) await new Promise((r) => setTimeout(r, (SEG + 1) * 1000 - closedFor));
-  const dir = bufferDir(dataDir, cameraId);
-  const sel = pickSegments(await readdir(dir), fromMs / 1000 - PRE_S, toMs / 1000);
-  if (!sel) throw new StationError('NO_FOOTAGE', `nothing buffered for ${cameraId} in that range`);
+  await ring.closedUntil(toMs);
+  const segs = ring.index.covering(fromMs - PRE_S * 1000, toMs);
+  if (!segs.length) throw new StationError('NO_FOOTAGE', `nothing buffered for ${cameraId} in that range`);
+  const videoStartMs = segs[0].startMs;
+  // Footage missing at the start, at the end or in the middle (camera dropped out, forgotten recording): said, never hidden.
+  const missingS = Math.round((Math.max(0, videoStartMs - fromMs) + Math.max(0, toMs - segs.at(-1).endMs) + segs.slice(1).reduce((n, s, i) => n + Math.max(0, s.startMs - segs[i].endMs), 0)) / 1000);
+  if (missingS > 1) log('warn', 'clip_footage_missing', { cameraId, missingS });
   const id = randomUUID(), list = `${dataDir}/clips/${id}.txt`;
-  await writeFile(list, sel.files.map((f) => `file '${dir}/${f}'`).join('\n'));
+  await writeFile(list, segs.map((s) => `file '${ring.dir}/${s.name}'`).join('\n'));
   try {
-    await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(sel.offset),
-      '-t', String(sel.duration + PRE_S), '-c', 'copy', '-movflags', '+faststart', clipPath(dataDir, id)]);
+    await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', clipPath(dataDir, id)]);
   } catch (e) {
     const code = e.code === 'ENOENT' ? 'FFMPEG_MISSING' : 'CLIP_CUT_FAILED';
     log('error', 'clip_cut_failed', { cameraId, code, stderr: redact(e.stderr ?? e.message).slice(-500) });
+    await rm(clipPath(dataDir, id), { force: true });
     throw new StationError(code, 'could not cut the clip', 500);
-  }
-  await rm(list);
+  } finally { await rm(list, { force: true }); }
   await thumbnail(dataDir, id).catch((e) => log('warn', 'thumbnail_failed', { cameraId, message: redact(e.message) }));
   // Sidecar for the phone's Recordings list: which camera, when the set started/ended.
-  await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: fromMs, endedAt: toMs, ...meta }));
+  await writeFile(`${dataDir}/clips/${id}.json`, JSON.stringify({ cameraId, startedAt: Math.max(fromMs, videoStartMs), endedAt: toMs, videoStartMs, videoS: segs.reduce((n, s) => n + s.durS, 0), ...(missingS > 1 && { missingS }), ...meta }));
   return id;
+}
+
+/** Cuts by camera id; the clip remembers the frame rate of the camera that filmed it. */
+export const cutFrom = (manager) => (dataDir, cameraId, fromMs, toMs, meta = {}) => {
+  const fps = manager.list().find((c) => c.id === cameraId)?.video?.fps;
+  return cutClip(dataDir, manager.ring(cameraId), fromMs, toMs, { ...(fps && { fps }), ...meta });
+};
+
+/** What the screen needs to play a clip: the measures, else the part that was asked for, and its place in time. Null = no such clip. */
+export async function overlayOf(dataDir, id) {
+  if (!(await stat(clipPath(dataDir, id)).catch(() => null))) return null;
+  const read = (f) => readFile(f, 'utf8').then(JSON.parse).catch(() => ({})); // not written yet, or an older clip
+  const meta = await read(`${dataDir}/clips/${id}.json`), measured = await read(overlayPath(dataDir, id));
+  if (!meta.videoStartMs) return measured;
+  const at = (ms) => Math.max(0, (ms - meta.videoStartMs) / 1000);
+  return { range: { start: at(meta.startedAt - PRE_S * 1000), end: Math.min(at(meta.endedAt), meta.videoS) }, ...measured, videoStartMs: meta.videoStartMs, ...(meta.fps && { fps: meta.fps }) };
 }
 
 export const MAX_IMPORT_BYTES = 300 * 1024 * 1024;
@@ -91,7 +111,7 @@ export async function deleteClip(dataDir, id) {
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, auto?, sessionId?}]. Clips without a sidecar are skipped. */
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?}]. Clips without a sidecar are skipped. */
 export async function listClips(dataDir, limit = 40) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
@@ -100,7 +120,7 @@ export async function listClips(dataDir, limit = 40) {
     try {
       const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
       const mp4 = await stat(clipPath(dataDir, m[1]));
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.auto && { auto: true, sessionId: meta.sessionId }) });
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);

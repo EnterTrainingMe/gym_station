@@ -6,7 +6,7 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | Direction | Message | Effect |
 |---|---|---|
 | phone → station | `{type:"startSet", cameraId}` | station timestamps the start; all clients get `recording on` |
-| phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) |
+| phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) on whole buffer segments, so it holds a little more; `clipFailed NO_FOOTAGE` when no recording was in progress (the station restarted) |
 | station → all | `{type:"recording", cameraId, on}` | display switches to that camera's live view + REC badge |
 | station → all | `{type:"clipReady", cameraId, clipId}` | phone downloads `GET /clips/<clipId>.mp4?token=` |
 | station → all | `{type:"session", on, id?, startedAt?, cameras?, warnings?, reason?}` | the **session** switch changed (also sent to every client that connects). `warnings` = `DISK_LOW`, `POSE_UNAVAILABLE`, `POSE_FAILED`; `reason` (when `on:false` and not asked by the user) = `NO_PHONE`, `MAX_DURATION`, `DISK_LOW`. The screen shows a badge while it is on |
@@ -16,14 +16,14 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"status", phones}` | number of connected phones (the display shows the pairing QR at 0) |
 | station → client | `{type:"hello", boot}` | first message; a display that sees a new `boot` (station redeployed) reloads its page |
 | station → all | `{type:"camerasChanged"}` | a camera was added/removed: refetch `GET /cameras` |
-| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (`GET /delayed/:camera.m3u8?delay=N&token=`, HLS, no re-encode), kept when a set starts. The station validates, **keeps it** and replays it to every client that connects |
+| phone/display → station → all | `{type:"screen", panes:[Pane], pip?, hide?, delay?}` | what the Pi screen shows: 1 pane, 2 side by side, or 3-4 in a 2x2 grid. `pip` = a camera shown live in a small window over recordings; `hide` = `["pose","speed"]` layers not drawn on recordings; `delay` = seconds (1-150): live panes and the pip play that far behind, from the ring buffer (see [Delayed view](#delayed-view-and-the-camera-clock)), kept when a set starts. The station validates, **keeps it** and replays it to every client that connects |
 | station → all | `{type:"overlay", clipId}` | the phone stored measures for that clip: the display redraws them |
 | station → all | `{type:"say", text, lang}` | a word of the rest countdown, on its beat. Sent to everyone whether or not a speaker is connected; a phone that opted in speaks it with its own TTS (the display ignores it). Later live cues use the same message |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 
 Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
 screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
-clip time in seconds), `speed` (`value` = rate, 0.1-2). With 2+ recordings on screen they all start together once every one can play, then the first leads and the others are held to its position (compared 5x/s: ±0.02 s = nothing, below 0.3 s = speed nudged up to 25 %, above = jump), so both cameras show the same moment. Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
+clip time in seconds), `speed` (`value` = rate, 0.1-2). With 2+ recordings on screen they all start together once every one can play, then the first leads and the others are held to it (compared 5x/s: ±0.02 s = nothing, below 0.3 s = speed nudged up to 25 %, above = jump). Two cameras that filmed the same moment are lined up on the clock (`videoStartMs`); two different sets on the start of their set. Positions are clamped to the set's `range`. The display answers `{type:"playhead", panes:[{pane, t, start, end, paused}]}`
 when they change (at most 4/s); the station relays and keeps the last one. `GET /clips/:id.mp4` serves byte ranges (needed to seek).
 
 `Pane` = `{kind:"live", cameraId}` or `{kind:"clip", clipId, cameraId?, label?}`. A clip pane loops and draws its own
@@ -40,7 +40,16 @@ the timeline of the clip the **station** holds (the phone adds its trim offset, 
 series:[{t, v}], unit?}` (default `m/s`; bodyweight movements use `torso/s`). `pose` = `[[t, x1,y1 .. x12,y12]]`, 0..1 of the
 frame, `null` when unseen; joints: shoulders, elbows, wrists, hips, knees, ankles (left then right).
 
-`GET /cameras?token=` → `[{id, name}]` (RTSP credentials are never exposed).
+`GET /clips/:id/overlay` adds what the station knows itself: `videoStartMs` (epoch ms of the clip's first frame), `fps` (of the camera
+that filmed it) and, until the phone measured the clip, `range` = the part that was recorded (pre-roll included).
+
+`GET /cameras?token=` → `[{id, name, status, error?, video?}]` (RTSP credentials are never exposed).
+
+## Delayed view and the camera clock
+The ring buffer (`station/src/buffer`) keeps an index of every finished segment with its exact wall-clock start: the delayed view, the clips and
+everything drawn on them use that one clock. `GET /delayed/:camera.m3u8?token=` = the whole ring (180 s) as a live HLS playlist with `PROGRAM-DATE-TIME`;
+the player (`display/live/delayedPlayer.js`) picks the moment `now - delay` itself, so changing the delay is a seek. `404 NO_FOOTAGE` = nothing
+buffered yet. A recording longer than the ring keeps its footage, up to 10 minutes. ffmpeg is restarted when it finishes no segment for 15 s.
 
 ## HTTP
 
@@ -58,7 +67,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `POST /speaker/disconnect` | token | `{mac}`: disconnects, **untrusts** (it will not come back by itself) and clears the choice |
 | `POST /speaker/say` | token | `{text, lang?}` (the "test voice" button; later live cues): `{ok}`; `409 SPEAKER_NOT_FOUND` when nothing is connected, `503 SPEECH_FAILED` |
 | `GET /pair/info` | loopback only | `{host, port, token, url, svg}`; `url` = `gymstation://pair?host=&port=&token=` (the QR) |
-| `GET /cameras` | token | `[{id, name, status: online|connecting|offline, error?: {code, message}}]` |
+| `GET /cameras` | token | `[{id, name, status: online|connecting|offline, error?: {code, message}, video?: {fps, width, height}}]`; `video` is measured on the camera's own footage and saved per camera: another device or setting is noticed by itself |
 | `POST /cameras` | token | `{name, host, user, password, port?, path?}`: probes first, `422 {code}` on failure, `201 {id, name}` |
 | `DELETE /cameras/:id` | token | |
 | `GET /setup/scan` | token | `[{host}]`: RTSP (port 554) devices on the station's /24 |
@@ -66,7 +75,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `POST /pair/code` | none | `{code}` (5 digits, shown on the Pi screen) -> `{token}`; 401 `UNAUTHORIZED` if wrong, 429 `RATE_LIMITED` after 5 wrong tries in a minute (whole station) |
 | `GET /cameras/:id/snapshot` | token | one JPEG of the live picture (via go2rtc, no extra Tapo session; ~1-2 s, waits for a keyframe): the phone's preview polls it |
 | `DELETE /clips/:id` | token | removes the clip and its metadata: `{ok, existed}` (idempotent) |
-| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, auto?, sessionId?}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
+| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /session` | token | `{on, id?, startedAt?, cameras?, warnings?}` |
 | `POST /session` | token | `{on: true\|false}`: start / stop the session (the visible switch); returns the same body. Idempotent |
@@ -75,7 +84,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `DELETE /sessions/:id` | token | `409` while it runs |
 | `GET /diagnostics` | token | camera status + last 80 log lines |
 | `GET /clips/:id.mp4` | token | |
-| `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB) |
+| `PUT` / `GET /clips/:id/overlay` | token | store / read what the phone measured (≤ 1 MB); `GET` also works on a clip that was never measured |
 | `POST /clips/import` | token | raw `video/mp4` body (≤ 300 MB; a set filmed by the phone): becomes a clip listed under camera `phone`, so it can be cast like any recording; `{clipId}` (201), `422 CLIP_CUT_FAILED` if unreadable |
 | `GET /clips/:id.jpg` | token | 320 px thumbnail (made at the cut, or on first request) |
 
