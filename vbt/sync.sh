@@ -7,7 +7,7 @@ src=${1:-../enter_training_me/packages/etm_video_metrics}
 here=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$here/lib" "$here/bin"
 cp -R "$src/lib" "$here/lib"
-mkdir -p "$here/bin" && cp "$src/bin/station_vbt.dart" "$here/bin/"
+mkdir -p "$here/bin" && cp "$src/bin/station_vbt.dart" "$src/bin/station_engine.dart" "$here/bin/"
 # the package's own pubspec names flutter (for its tests); the engine itself only needs these two
 cat > "$here/pubspec.yaml" <<YAML
 name: etm_video_metrics

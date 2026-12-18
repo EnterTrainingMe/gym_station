@@ -69,6 +69,21 @@ class StdoutWriter:
         sys.stdout.flush()
 
 
+class LiveTee:
+    """--live: every frame is also a JSON line on stdout, for the station's live rep counter (the file writer stays the record)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def write(self, t_ms, points):
+        self.inner.write(t_ms, points)
+        sys.stdout.write(json.dumps({"t": int(t_ms), "p": points}, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+
+    def close(self):
+        self.inner.close()
+
+
 def run(stream, detector, writer, width, height):
     frame_bytes = width * height * 3
     n = 0
@@ -92,9 +107,12 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="lightning")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--rotate-s", type=int, default=300)
+    ap.add_argument("--live", action="store_true", help="also print every frame as a JSON line on stdout")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # finally: below closes the file
     writer = StdoutWriter() if a.out == "-" else Writer(a.out, {"v": 1, "camera": a.camera, "model": a.model, "aspect": a.width / a.height}, a.rotate_s)
+    if a.live and a.out != "-":
+        writer = LiveTee(writer)
     try:
         run(sys.stdin.buffer, extract.Detector(a.model, a.threads), writer, a.width, a.height)
     finally:

@@ -95,7 +95,10 @@ test('activityOf reads the session event files for one camera', async () => {
   assert.equal(r.levels.length, 2);
 });
 
-test('a clip is cut from the archive with the usual cutter: the range, plus whole segments', async () => {
+import { spawnSync } from 'node:child_process';
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0; // the CI runner has none
+
+test('a clip is cut from the archive with the usual cutter: the range, plus whole segments', { skip: !hasFfmpeg }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { cutClip, clipPath } = await import('../clips/clips.mjs');
   const { a, d } = await setup();

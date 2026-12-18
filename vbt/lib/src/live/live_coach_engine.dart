@@ -182,6 +182,9 @@ class LiveCoachEngine {
   /// Frame time the coach armed at (null = never: nothing was judged).
   int? get armedAtMs => _armedAtMs;
 
+  /// The rep phase now (`ready`, `down`, `up`, `top`), for the station's screen.
+  String get phase => _tracker.phase;
+
   /// Reps that fit the set's pattern (setup movements don't count).
   int get reps => _kept.length;
   List<LiveView> get supportedViews => [

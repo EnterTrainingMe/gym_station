@@ -101,6 +101,14 @@ class LiveRepTracker {
 
   int get reps => _rep;
 
+  /// Where the athlete is in the rep right now: `ready` (before the first move), `down`, `up`, `top` (held at the top).
+  String get phase => switch (_state) {
+    _State.idle => 'ready',
+    _State.eccentric => 'down',
+    _State.concentric => 'up',
+    _State.top => 'top',
+  };
+
   /// The set's own typical range of motion replaces the best one seen (which a
   /// stray movement can inflate) as the base of the hysteresis.
   void calibrate(double rom) => _bestRom = rom;

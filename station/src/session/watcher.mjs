@@ -1,6 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { frameEnergy, PerSecond } from './motion.mjs';
 import { log } from '../logging/log.mjs';
 
@@ -32,7 +33,7 @@ const temperatureC = () => readFile('/sys/class/thermal/thermal_zone0/temp', 'ut
  * [isActive]() tells whether a set seems to be going on (keypoints at 10 fps instead of 2).
  * Restarts itself until stopped; a missing/crashing pose worker never stops the motion side.
  */
-export function startWatcher({ cameraId, source, poseDir, onSecond, isActive, onError, poseScript = process.env.POSE_SCRIPT ?? '/app/ml/station_pose.py', python = process.env.POSE_PYTHON ?? '/opt/pose/bin/python' }) {
+export function startWatcher({ cameraId, source, poseDir, onSecond, onKeypoints, isActive, onError, poseScript = process.env.POSE_SCRIPT ?? '/app/ml/station_pose.py', python = process.env.POSE_PYTHON ?? '/opt/pose/bin/python' }) {
   let stopped = false, ffmpeg = null, worker = null, retry = null, size = null, hot = false, workerFails = 0, workerGaveUp = process.env.POSE === '0';
   const heat = setInterval(async () => { hot = (await temperatureC()) > HOT_C; }, 30_000);
 
@@ -40,7 +41,8 @@ export function startWatcher({ cameraId, source, poseDir, onSecond, isActive, on
     if (stopped || workerGaveUp || !size) return;
     const started = Date.now();
     const w = spawn(python, [poseScript, '--width', String(size.width), '--height', String(size.height), '--out', poseDir, '--camera', cameraId,
-      '--model', process.env.POSE_MODEL ?? 'lightning'], { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, MOVENET_DIR: process.env.MOVENET_DIR ?? '/app/ml/models' } });
+      '--model', process.env.POSE_MODEL ?? 'lightning', ...(onKeypoints ? ['--live'] : [])], { stdio: ['pipe', onKeypoints ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, MOVENET_DIR: process.env.MOVENET_DIR ?? '/app/ml/models' } });
+    if (onKeypoints) createInterface({ input: w.stdout }).on('line', (line) => { try { onKeypoints(JSON.parse(line), size.width / size.height); } catch { /* a half line at a crash */ } });
     let err = '';
     w.stderr.on('data', (d) => { err = (err + d).slice(-800); });
     w.stdin.on('error', () => {}); // EPIPE when it dies: the exit handler below reports it

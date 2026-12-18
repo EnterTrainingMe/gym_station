@@ -3,6 +3,7 @@ import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
 import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
+import { renderLive } from './live/liveCount.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
 import { createUpdateControl } from './controls/updateControl.js';
@@ -66,6 +67,7 @@ link = connect(token, (m) => {
   else if (m.type === 'recording') { m.on ? recording.add(m.cameraId) : recording.delete(m.cameraId); markRecording(recording); }
   else if (m.type === 'screen') { screen = m; render(); }
   else if (m.type === 'setInfo') renderSetInfo(m.info);
+  else if (m.type === 'live') renderLive(m);
   else if (m.type === 'playback') playback(m);
   else if (m.type === 'overlay') reloadOverlay(m.clipId);
   else if (m.type === 'session') showSession(m);

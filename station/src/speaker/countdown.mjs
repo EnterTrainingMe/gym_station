@@ -14,6 +14,7 @@ export function plan(restEndsAt, now, lang) {
 export function createCountdown({ say, canSpeak, prepare, now = Date.now, setT = setTimeout, clearT = clearTimeout }) {
   let timers = [], gen = 0;
   return {
+    say, // the same voice and speaker, for the live coach's words
     async schedule(info) {
       const id = ++gen;
       timers.forEach(clearT); timers = [];

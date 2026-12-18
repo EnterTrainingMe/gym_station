@@ -8,16 +8,18 @@ import '../pose/set_range_detector.dart';
 /// the Pi runs the same rep counting as the phone (`bin/station_engine.dart`).
 ///
 /// - `{type: start, lift: bench|squat|deadlift, aspect}` then frames
-///   `{t, p}` → `armed` / `rep` events, `{type: stop}` → `summary`.
+///   `{t, p}` → `armed` / `rep` / `phase` (`down`, `up`, `top`) events, `{type: stop}` → `summary`.
 /// - `{type: count, lift?, aspect, durationMs, frames}` → `counts`: every rep
 ///   counter on one whole track (the offline evaluation).
 class StationEngine {
   LiveCoachEngine? _live;
+  String _phase = 'ready';
 
   List<Map<String, Object?>> handle(Map<String, dynamic> msg) {
     switch (msg['type']) {
       case 'start':
         _live = _engine(msg);
+        _phase = 'ready';
         return const [];
       case 'stop':
         final live = _live;
@@ -32,13 +34,19 @@ class StationEngine {
         final live = _live;
         if (live == null) return const [];
         final frame = PoseFrame.fromJson(msg);
-        return [
+        final out = <Map<String, Object?>>[
           for (final s in live.addFrame(frame))
             if (s is LiveArmedSignal)
               {'type': 'armed', 't': s.tMs}
             else if (s is LiveRepSignal)
               {'type': 'rep', 't': frame.tMs, 'reps': live.reps},
         ];
+        // The phase the athlete is in, said when it changes (down / up / top), after the rep it ends.
+        if (live.armedAtMs != null && live.phase != _phase) {
+          _phase = live.phase;
+          out.add({'type': 'phase', 't': frame.tMs, 'phase': _phase, 'reps': live.reps});
+        }
+        return out;
       default:
         return const [];
     }

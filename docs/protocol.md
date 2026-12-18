@@ -133,3 +133,19 @@ over the built-in one. The words are synthesised when the rest starts, so they p
 - **Cleaning:** automatic clips: 24 h (`CLIP_TTL_HOURS`) and at most `AUTO_CLIPS_MAX_GB` (3), oldest first; sessions: `SESSION_TTL_DAYS` (14) and `SESSIONS_MAX_MB` (1000), oldest first, never the running one.
   Both run at boot and every 6 h; the cap is also applied after every cut. Without a disk reserve no clip is cut (`DISK_LOW`).
 - If the pose worker is missing or keeps crashing the session goes on with video only (`POSE_UNAVAILABLE` / `POSE_FAILED`).
+
+
+## Live rep counter (session on)
+The session's pose worker also prints each keypoint frame; the station feeds them to `vbt/station_engine` (the app's live coach
+engine: arms when the lifter is in the start posture and still, counts reps, tells the phase). Lifts: `bench`, `squat`, `deadlift`
+(a bodyweight squat is a squat); any other exercise is not counted. Which lift: the exercise of the current `setInfo`
+(`lift: auto`), or the one picked on the phone.
+
+| | |
+|---|---|
+| WS `{type:'live', cameraId, lift, reps, phase, armed}` | every rep and phase change; `phase` = `ready`, `down`, `up`, `top`. The screen shows it (big number + phase name), phones show it in Settings |
+| `GET /live` | `{lift: auto\|off\|bench\|squat\|deadlift, cue, counting:[…live messages]}` |
+| `POST /live {lift?, cue?}` | saved in `data/live-coach.json`; a change restarts the count |
+
+A new set (`setInfo.set` or exercise changes) restarts the count. One generic spoken line per lift is said once per set, after the 2nd rep
+(`cue`, on the phones' voice and the Bluetooth speaker like the rest countdown); `cueFor()` in `live/coach.mjs` is where situation-based cues go later.

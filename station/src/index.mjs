@@ -20,6 +20,8 @@ import { createSpeech } from './speaker/speech.mjs';
 import { createCountdown, WORDS } from './speaker/countdown.mjs';
 import { speakerRoutes } from './speaker/routes.mjs';
 import { createSessions } from './session/session.mjs';
+import { createLiveCoach } from './live/coach.mjs';
+import { liveRoutes } from './live/routes.mjs';
 import { sessionRoutes } from './session/routes.mjs';
 import { scheduleSessionCleanup } from './session/cleanup.mjs';
 import { attachHub } from './realtime/hub.mjs';
@@ -60,10 +62,12 @@ speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)
 // Each set filmed here is measured here (skeleton + bar speed, src/analysis/), one at a time.
 const analysis = createAnalysis({ dataDir: DATA, broadcast: (m) => hub.broadcast(m) });
 const measureClip = (clipId) => analysis.enqueue(clipId);
-const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
+// The live rep counter (+ phases, one generic spoken line): fed by the session's pose worker, shown on the screen and the phones.
+const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broadcast(m), say: (text, lang) => countdown.say(text, lang) });
+const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
 archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
 const handler = makeHandler(DATA, manager, {
-  onSetInfo: (info) => { sessions.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
+  onSetInfo: (info) => { sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
   onClip: measureClip,
 });
@@ -72,6 +76,7 @@ updates.start();
 const server = createServer([
   diagnosticsRoutes({ manager, isAuthorized, version: VERSION, display: handler.display, analysis: analysis.stats }),
   updateRoutes({ updates, isAuthorized }),
+  liveRoutes({ coach, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
   delayedRoutes({ ringOf: manager.ring, isAuthorized, archive }),

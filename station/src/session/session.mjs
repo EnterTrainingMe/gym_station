@@ -19,7 +19,7 @@ const MANUAL_SLACK_MS = 20_000;
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
   const root = `${dataDir}/sessions`;
   let picked = null;         // the cameras the person wants watched (null = all); remembered for the next session, whichever phone asks
   const pickedFile = `${dataDir}/session-cameras.json`;
@@ -70,6 +70,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     const tracker = new ActivityTracker();
     const watcher = watch({
       cameraId: c.id, source: source(c.id), poseDir: `${root}/${s.id}/${c.id}`,
+      onKeypoints: (frame, aspect) => onKeypoints(c.id, frame, aspect),
       isActive: () => tracker.active,
       onError: (code, message) => warn(code, message),
       onSecond: ({ t, e }) => {
