@@ -88,7 +88,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, analysis?:{state, code?}}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /session` | token | `{on, id?, startedAt?, cameras?, warnings?}` |
-| `POST /session` | token | `{on: true\|false}`: start / stop the session (the visible switch); returns the same body. Idempotent |
+| `POST /session` | token | `{on?: true\|false, cameras?: [id…]\|null}`: start / stop the session (the visible switch); `cameras` = which ones to watch and archive (null = all), saved in `data/session-cameras.json` and applied at once to a running session; returns the same body (`selected` = the saved pick). Idempotent |
 | `GET /sessions` | token | past sessions, newest first: `[{id, startedAt, endedAt?, active, sizeBytes, files:["<camera>/kp_<epochMs>.jsonl.gz"]}]` |
 | `GET /sessions/:id/events.jsonl` , `GET /sessions/:id/:camera/:file` | token | the data: events (`motion` per second, `setInfo`, `startSet/stopSet`, `clip`, `skip`, `cutFailed`, `stop`), and the keypoint files |
 | `DELETE /sessions/:id` | token | `409` while it runs |
@@ -118,7 +118,7 @@ offline [piper](https://github.com/rhasspy/piper) models (`/opt/voices/<lang>.on
 over the built-in one. The words are synthesised when the rest starts, so they play with no delay. The remote (phone) does all the setup: there is no keyboard.
 
 ## Session (watching without being asked)
-`POST /session {on:true}` and the station watches every camera until `{on:false}`, a 15-minute absence of any phone, `SESSION_MAX_HOURS` (4) or a nearly full disk (`MIN_FREE_GB`, 2). It resumes by itself after a reboot if it was alive 10 minutes ago.
+`POST /session {on:true}` and the station watches the picked cameras (every one by default) until `{on:false}`, a 15-minute absence of any phone, `SESSION_MAX_HOURS` (4) or a nearly full disk (`MIN_FREE_GB`, 2). It resumes by itself after a reboot if it was alive 10 minutes ago.
 - **Keypoints of the whole session**, never video: each camera is decoded once (480 px, 10 fps); `ml/station_pose.py` (MoveNet Lightning) gets 2 frames/s while nothing moves and 10/s
   during a set (and only 2/s above 80 °C). Files `data/sessions/<id>/<camera>/kp_<epochMs>.jsonl.gz`, one per 5 minutes: first line `{"header":{v,camera,model,aspect,startMs}}`,
   then `{"t":epochMs,"p":[x,y,likelihood]*33 | null}` (the phone's landmark layout; `null` = nobody seen = rest).
@@ -126,6 +126,10 @@ over the built-in one. The words are synthesised when the rest starts, so they p
   pauses under 20 s keep one clip, fewer than 4 active seconds is someone walking past, 8 s kept before and after, a burst is cut every 100 s. While the rest timer (`setInfo.restEndsAt`) is
   15 s from its end up to 90 s after it, the threshold is x0.6 (a set is likely to start). The interval is cut from the ring buffer (copy codec, nothing re-encoded) as soon as it is over; the ring buffer
   drops everything else after 180 s. A set the phone recorded by hand is not cut again.
+- **Archive (replay today's session):** while a session runs, every finished ring segment is hard-linked (no extra copy) into `data/archive/<camera>/<startMs>_<durMs>.ts`; everything that ended before the last local midnight is deleted (at boot and hourly), thumbnails included. Disk: below 1.5× `MIN_FREE_GB` free, the session tick (30 s) deletes the oldest archived segments, all cameras, until 1.75× is free (a bigger margin emptied the archive on a nearly full card); `DISK_LOW` (cuts skipped, then the session stops) only happens once the archive is empty.
+  `GET /archive/activity?camera=` → `{fromMs,toMs,bucketMs,levels:[0..100],peaks:[epoch ms]}`: motion per 20 s since the archive starts (from the session event files), for the timeline bars and "previous/next activity". `GET /archive` → `{cameras:{id:{fromMs,toMs,spans:[{fromMs,toMs}]}}}` (what the timeline can show), `GET /archive/:camera.m3u8?from=&to=` (VOD HLS, epoch ms, with `PROGRAM-DATE-TIME`), `GET /archive/:camera/thumb/:ms.jpg` (frame on a 10 s grid, cached), segments under `/archive/:camera/<start>_<dur>.ts`. All with the token in the query. 404 `NO_FOOTAGE` outside the archive.
+- **Freeze / frame by frame:** `screen.at` (epoch ms, only with live panes) pauses the delayed view on that wall-clock moment (it implies `delay >= 1`; the playlist is asked `?from=at-30 s` so the footage cannot slide away). `{type:"playback", action:"step", value:±1}` then moves every frozen live pane by one frame (media time, `fps` of the camera from `GET /cameras`); the display answers `{type:"freeze", at}` and the station echoes the new `screen.at` to everyone. Removing `at` (with the `delay` to resume at) plays again.
+- **Keep a moment:** `POST /archive/clip {cameraId, fromMs, toMs}` (at most 5 min) cuts that range, plus the usual 2 s pre-roll and whole segments, from the archive into a normal clip (`{clipId}`; listed, downloadable, castable like any other).
 - **Cleaning:** automatic clips: 24 h (`CLIP_TTL_HOURS`) and at most `AUTO_CLIPS_MAX_GB` (3), oldest first; sessions: `SESSION_TTL_DAYS` (14) and `SESSIONS_MAX_MB` (1000), oldest first, never the running one.
   Both run at boot and every 6 h; the cap is also applied after every cut. Without a disk reserve no clip is cut (`DISK_LOW`).
 - If the pose worker is missing or keeps crashing the session goes on with video only (`POSE_UNAVAILABLE` / `POSE_FAILED`).

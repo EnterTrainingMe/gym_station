@@ -1,3 +1,4 @@
+import { createRewindBar } from '../live/rewindBar.js';
 import { liveView } from '../live/liveView.js';
 import { clipPlayer } from '../playback/clipPlayer.js';
 import { attachOverlay } from '../overlay/clipOverlay.js';
@@ -8,9 +9,11 @@ import { attachDelayedOverlay } from '../overlay/delayedOverlay.js';
 const root = document.getElementById('screen');
 let shown = []; // [{key, el, stop, cameraId}]
 
+let rewind = null;
+let at = null; // screen.at: the live panes are paused on this wall-clock moment
 let delay = 0; // screen.delay: live panes play that many seconds behind
 const keyOf = (p) => JSON.stringify(p) + (p.kind === 'live' && delay > 0 ? '@delayed' : ''); // another delay = the same player, moved
-const badgeOf = (pane, ctx) => (pane.kind === 'live' ? ctx.cameraName(pane.cameraId) + (delay > 0 ? ` · −${delay} s` : '') : (pane.label ?? ctx.cameraName(pane.cameraId) ?? ''));
+const badgeOf = (pane, ctx) => (pane.kind === 'live' ? ctx.cameraName(pane.cameraId) + (at !== null ? ` · ⏸ ${new Date(at).toLocaleTimeString('fr-FR')}.${String(at % 1000).padStart(3, '0')}` : delay > 0 ? ` · −${delay} s` : '') : (pane.label ?? ctx.cameraName(pane.cameraId) ?? ''));
 
 function build(pane, ctx, together) {
   const el = document.createElement('div');
@@ -22,7 +25,7 @@ function build(pane, ctx, together) {
   el.append(badge, debug);
   let player = null, overlay = null, live = null;
   if (pane.kind === 'live') {
-    el.append((live = liveView(pane.cameraId, delay, ctx.token)).el);
+    el.append((live = liveView(pane.cameraId, delay, ctx.token, { onFreeze: ctx.onFreeze, fps: ctx.fpsOf })).el);
     if (live.wallMs) overlay = attachDelayedOverlay(el, live, pane.cameraId, ctx.token); // a delayed view draws the sets it replays
   }
   else {
@@ -49,6 +52,8 @@ function renderPip(cameraId, ctx) {
 /** ctx: {token, cameraName(id)}. */
 export function renderScreen(screen, ctx) {
   delay = screen.delay ?? 0;
+  at = screen.at ?? null;
+  (rewind ??= createRewindBar(() => ctx.token)).update(delay, screen.panes.find((p) => p.kind === 'live')?.cameraId, at);
   root.dataset.n = screen.panes.length;
   for (const layer of ['pose', 'speed']) document.body.classList.toggle(`no-${layer}`, !!screen.hide?.includes(layer));
   document.body.classList.toggle('show-debug', !!screen.debug);
@@ -66,7 +71,7 @@ export function renderScreen(screen, ctx) {
   // Only move what is not in place: re-inserting an iframe reloads it (the live view would reconnect at every render).
   next.forEach((n, i) => { if (root.children[i] !== n.el) root.insertBefore(n.el, root.children[i] ?? null); });
   shown = next;
-  next.forEach((n, i) => { n.live?.setDelay?.(delay); n.badge.textContent = badgeOf(screen.panes[i], ctx); });
+  next.forEach((n, i) => { n.live?.setDelay?.(delay); n.live?.setAt?.(at); n.badge.textContent = badgeOf(screen.panes[i], ctx); });
   if (together && next.some((s) => fresh.has(s))) startTogether(next.filter((s) => s.player));
 }
 
@@ -88,7 +93,11 @@ export const currentCamera = () => shown.find((s) => s.kind === 'live')?.cameraI
 
 /** A playback command for one pane, or every recording (pane null). */
 export function playback(command) {
-  shown.forEach((s, i) => { if (command.pane === null || command.pane === i) s.player?.command(command); });
+  shown.forEach((s, i) => {
+    if (command.pane !== null && command.pane !== i) return;
+    s.player?.command(command);
+    if (command.action === 'step') s.live?.step?.(command.value); // a frozen live view steps too
+  });
 }
 
 /** Where each recording on screen is (nothing for live panes). */

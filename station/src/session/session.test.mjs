@@ -96,3 +96,20 @@ test('start is idempotent, listSessions shows it, and a fresh active.json resume
   await stale.resume();
   assert.equal(stale.info().on, false);
 });
+
+test('the picked cameras are the only ones watched, and the pick is remembered for the next session', async () => {
+  const manager = { list: () => [{ id: 'front' }, { id: 'rack' }, { id: 'work' }] };
+  const r = await rig({ manager });
+  await r.sessions.pick(['rack', 'work']);
+  await r.sessions.start();
+  assert.deepEqual(r.sessions.info().cameras, ['rack', 'work']);
+  assert.equal(r.sessions.watching('front'), false);
+  await r.sessions.pick(['front']);                       // changed while running: applies at once
+  assert.deepEqual(r.sessions.info().cameras, ['front']);
+  await r.sessions.stop();
+  const again = createSessions({ dataDir: r.dataDir, manager, watch: () => ({ stop() {} }) });
+  await again.start();                                    // a new run (another phone, a reboot) reads the file
+  assert.deepEqual(again.info().cameras, ['front']);
+  assert.deepEqual(again.info().selected, ['front']);
+  await again.stop();
+});

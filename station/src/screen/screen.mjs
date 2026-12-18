@@ -2,6 +2,7 @@
 // Screen = {panes, pip?, hide?, delay?, debug?} (docs/protocol.md). Pane = {kind:'live', cameraId} | {kind:'clip', clipId, cameraId?, label?}
 const UUID = /^[0-9a-f-]{36}$/;
 const MAX_PANES = 4; // 1 = full screen, 2 = side by side, 3-4 = a 2x2 grid
+const MAX_DELAY_S = 4 * 3600; // = SESSION_MAX_HOURS
 const LAYERS = ['pose', 'speed']; // what can be hidden on recordings
 
 export const defaultScreen = (cameraId) => ({ panes: cameraId ? [{ kind: 'live', cameraId }] : [] });
@@ -29,7 +30,9 @@ export function cleanScreen(msg, knownCameraIds) {
   // The small live window only makes sense over recordings.
   if (knownCameraIds.includes(msg.pip) && panes.some((p) => p.kind === 'clip')) out.pip = msg.pip;
   const delay = Math.round(msg.delay);
-  if (delay > 0) out.delay = Math.min(delay, 150); // seconds: live panes play that far behind (buffer/delayed.mjs)
+  if (delay > 0) out.delay = Math.min(delay, MAX_DELAY_S); // seconds: live panes play that far behind (buffer/delayed.mjs; past the ring = the session archive)
+  const at = Math.round(msg.at); // the live view is frozen on that wall-clock moment (paused, frame by frame)
+  if (Number.isFinite(at) && at > Date.now() - MAX_DELAY_S * 1000 && at <= Date.now()) { out.at = at; out.delay = Math.max(out.delay ?? 0, 1); } // a frozen view is a delayed one
   const hide = Array.isArray(msg.hide) ? LAYERS.filter((l) => msg.hide.includes(l)) : [];
   if (hide.length) out.hide = hide;
   if (msg.debug === true) out.debug = true; // the players' numbers on each pane

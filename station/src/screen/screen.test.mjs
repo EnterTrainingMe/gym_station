@@ -86,7 +86,7 @@ test('set info keeps what the watch-like panel shows', () => {
 test('delay is kept as whole seconds, capped, and dropped when 0 or junk', () => {
   const live = [{ kind: 'live', cameraId: 'a' }];
   assert.equal(cleanScreen({ panes: live, delay: 60.4 }, ['a']).delay, 60);
-  assert.equal(cleanScreen({ panes: live, delay: 9999 }, ['a']).delay, 150);
+  assert.equal(cleanScreen({ panes: live, delay: 99999 }, ['a']).delay, 14400);
   assert.equal('delay' in cleanScreen({ panes: live, delay: 0 }, ['a']), false);
   assert.equal('delay' in cleanScreen({ panes: live, delay: 'x' }, ['a']), false);
 });
@@ -103,4 +103,13 @@ test('a display report goes to the diagnostics, not to the phones', async () => 
   assert.equal(handle.display().stats[0].delayS, 20);
   await handle({ type: 'displayReport', stats: 'x'.repeat(9000) }, () => {});
   assert.equal(handle.display().stats[0].delayS, 20);
+});
+
+test('a frozen view: `at` is kept (and makes the view a delayed one), the future and junk are dropped', () => {
+  const live = [{ kind: 'live', cameraId: 'a' }], at = Date.now() - 90_000;
+  const s = cleanScreen({ panes: live, at: at + 0.4 }, ['a']);
+  assert.equal(s.at, at);
+  assert.equal(s.delay, 1);
+  assert.equal('at' in cleanScreen({ panes: live, at: Date.now() + 60_000 }, ['a']), false);
+  assert.equal('at' in cleanScreen({ panes: live, at: 'x' }, ['a']), false);
 });

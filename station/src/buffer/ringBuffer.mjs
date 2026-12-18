@@ -39,8 +39,8 @@ export async function startRingBuffer(dataDir, camera, { source = restreamUrl(ca
       const seg = parseSegmentLine(line);
       if (!seg || stopped) return;
       aliveAt = lastSegmentAt = Date.now(); fails = 0;
-      index.add(seg, lastSegmentAt);
-      onSegment(`${dir}/${seg.name}`, ++nth); // nth of this ffmpeg run
+      const indexed = index.add(seg, lastSegmentAt);
+      onSegment(`${dir}/${seg.name}`, ++nth, indexed); // nth of this ffmpeg run
     });
     me.on('error', (e) => {
       missing = true; // not recoverable: no restart

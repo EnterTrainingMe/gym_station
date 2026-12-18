@@ -11,7 +11,7 @@ const MEASURE_AT = 3; // the segment of each ffmpeg run whose frames are counted
 const ONLINE_AGE_S = 12, WARMUP_MS = 20_000, PROBE_TTL_MS = 30_000;
 
 /** Cameras at runtime: persisted in `file`, one ring buffer each, added/removed without a restart. */
-export async function createCameraManager({ dataDir, file }) {
+export async function createCameraManager({ dataDir, file, onSegment = () => {} }) {
   const cameras = await loadCameras(file);
   const handles = new Map(), probes = new Map(), lastStatus = new Map();
 
@@ -24,7 +24,7 @@ export async function createCameraManager({ dataDir, file }) {
     if (cameras.includes(c)) await saveCameras(file, cameras);
   }
   const start = async (c) => handles.set(c.id, await startRingBuffer(dataDir, c, {
-    onSegment: (path, nth) => { if (nth === MEASURE_AT) learnVideo(c, path).catch((e) => log('warn', 'camera_video_unknown', { cameraId: c.id, message: e.message })); },
+    onSegment: (path, nth, seg) => { onSegment(c.id, path, seg); if (nth === MEASURE_AT) learnVideo(c, path).catch((e) => log('warn', 'camera_video_unknown', { cameraId: c.id, message: e.message })); },
   }));
   for (const c of cameras) await start(c);
 

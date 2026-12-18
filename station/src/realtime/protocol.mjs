@@ -1,3 +1,5 @@
+import { readFileSync, writeFile } from 'node:fs';
+import { join } from 'node:path';
 import { cutFrom } from '../clips/clips.mjs';
 import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
@@ -14,8 +16,17 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
   let playhead = []; // where each recording on screen is, as the display last said
   let display = null; // {at, stats}: how the screen's videos were doing, as it last said
   const ids = () => manager.list().map((c) => c.id);
+  // The last live camera shown is the default after a restart (instead of always the first camera).
+  const lastFile = join(dataDir, 'last-camera.txt');
+  let lastCamera = null;
+  try { lastCamera = readFileSync(lastFile, 'utf8').trim(); } catch { /* first run */ }
+  const choose = (s) => {
+    chosen = s;
+    const live = s.panes.find((p) => p.kind === 'live')?.cameraId;
+    if (live && live !== lastCamera) { lastCamera = live; writeFile(lastFile, live, () => {}); }
+  };
   // A camera added later, or removed while a pane shows it, must not leave the screen empty or pointing at nothing.
-  const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids()[0]));
+  const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids().includes(lastCamera) ? lastCamera : ids()[0]));
 
   /** What a newly connected client must know at once (the display after a reload, a second phone). */
   const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : []), ...[...startedAt.keys()].map((cameraId) => ({ type: 'recording', cameraId, on: true }))];
@@ -24,13 +35,27 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
     if (msg.type === 'screen') {
       const next = cleanScreen(msg, ids());
       if (!next) return all({ type: 'error', code: 'UNKNOWN', error: 'invalid screen' });
-      chosen = next;
+      log('info', 'screen_set', { panes: next.panes.map((p) => (p.kind === 'live' ? p.cameraId : `clip:${p.clipId}`)), delay: next.delay ?? 0, at: next.at, pip: next.pip });
+      choose(next);
       playhead = [];
       return all({ type: 'screen', ...screen() });
     }
     if (msg.type === 'playback') {
       const command = cleanPlayback(msg);
+      log('info', 'playback_command', { command });
       return command && all({ type: 'playback', ...command });
+    }
+    if (msg.type === 'displayLog') { // what the display decided (player states, seeks, errors): the TV has no console
+      const { type, event, ...data } = msg;
+      if (/^[a-z_]{1,40}$/.test(event ?? '') && JSON.stringify(data).length < 3000) log('info', `display_${event}`, data);
+      return;
+    }
+    if (msg.type === 'freeze') { // the display stepped a frame: it says which moment it now shows
+      const at = Math.round(msg.at);
+      if (!chosen?.at || !Number.isFinite(at) || at > Date.now() || at < Date.now() - 4 * 3600e3) return;
+      log('info', 'freeze_moved', { from: chosen.at, to: at, deltaMs: at - chosen.at });
+      chosen = { ...chosen, at };
+      return all({ type: 'screen', ...screen() });
     }
     if (msg.type === 'playhead') {
       const panes = cleanPlayhead(msg);
@@ -65,7 +90,7 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
       onManual?.(msg.cameraId, 'start');
       all({ type: 'recording', cameraId: msg.cameraId, on: true });
       const cur = screen(), live = withLive(cur, msg.cameraId);
-      if (live !== cur) { chosen = live; all({ type: 'screen', ...screen() }); }
+      if (live !== cur) { choose(live); all({ type: 'screen', ...screen() }); }
     } else if (msg.type === 'stopSet') {
       const set = startedAt.get(msg.cameraId);
       // The station restarted during the set: say so, the phone is waiting for a clip.

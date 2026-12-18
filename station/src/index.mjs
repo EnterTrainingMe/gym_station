@@ -1,7 +1,7 @@
 import { loadToken, loadCode } from './config/config.mjs';
 import { createCameraManager } from './cameras/manager.mjs';
 import { keepStreamsRegistered } from './live/go2rtc.mjs';
-import { scheduleClipSweep } from './clips/clips.mjs';
+import { scheduleClipSweep, cutClip } from './clips/clips.mjs';
 import { initLog, log } from './logging/log.mjs';
 import { createServer } from './http/server.mjs';
 import { makeAuth } from './http/auth.mjs';
@@ -24,6 +24,8 @@ import { sessionRoutes } from './session/routes.mjs';
 import { scheduleSessionCleanup } from './session/cleanup.mjs';
 import { attachHub } from './realtime/hub.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
+import { createArchive, scheduleArchiveSweep } from './archive/archive.mjs';
+import { archiveRoutes } from './archive/routes.mjs';
 import { createAnalysis } from './analysis/analysis.mjs';
 
 const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = 'dev',
@@ -33,7 +35,8 @@ const port = Number(PORT);
 await initLog(DATA);
 const token = await loadToken(DATA, process.env.TOKEN);
 const code = await loadCode(DATA, process.env.CODE);
-const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE });
+const archive = createArchive({ dataDir: DATA });
+const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE, onSegment: archive.offer });
 keepStreamsRegistered(() => manager.list());
 scheduleClipSweep(DATA);
 
@@ -57,7 +60,8 @@ speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)
 // Each set filmed here is measured here (skeleton + bar speed, src/analysis/), one at a time.
 const analysis = createAnalysis({ dataDir: DATA, broadcast: (m) => hub.broadcast(m) });
 const measureClip = (clipId) => analysis.enqueue(clipId);
-const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip });
+const sessions = createSessions({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
+archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
 const handler = makeHandler(DATA, manager, {
   onSetInfo: (info) => { sessions.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
@@ -70,9 +74,10 @@ const server = createServer([
   updateRoutes({ updates, isAuthorized }),
   speakerRoutes({ bluetooth, speech, settings: speakerSettings, isAuthorized }),
   pairRoutes({ port, token, code, hostOverride: GYM_HOST }),
-  delayedRoutes({ ringOf: manager.ring, isAuthorized }),
+  delayedRoutes({ ringOf: manager.ring, isAuthorized, archive }),
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
+  archiveRoutes({ dataDir: DATA, archive, isAuthorized, cut: async (cameraId, from, to) => cutClip(DATA, await archive.asRing(cameraId), from, to, { fps: manager.list().find((c) => c.id === cameraId)?.video?.fps, saved: true }) }),
   sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),
   clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
@@ -80,6 +85,7 @@ const server = createServer([
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
 hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot(), { type: 'session', ...sessions.info() }]);
 scheduleSessionCleanup(DATA, sessions.activeId);
+scheduleArchiveSweep(archive);
 sessions.resume();
 analysis.resume();
 server.listen(port, () => log('info', 'station_started', { port, cameras: manager.list().map((c) => c.id) }));

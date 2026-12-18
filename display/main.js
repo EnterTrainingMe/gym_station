@@ -1,3 +1,4 @@
+import { setLogSink } from './log.js';
 import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
 import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
@@ -27,9 +28,13 @@ const controls = initControls({
   onPair: () => { dismissed = setupVisible; showPair = !setupVisible; render(); }, // Close also works on the automatic pairing screen
 });
 
+const pairChip = document.getElementById('pairchip');
+pairChip.onclick = () => { dismissed = false; showPair = true; render(); }; // always there: the QR + address in a dialog
+
 function render() {
-  setupVisible = renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair, dismissed });
-  if (screen) { renderScreen(screen, { token, cameraName }); markRecording(recording); }
+  setupVisible = renderSetup({ pair, phones, cameraCount: cameras.length, force: showPair, dismissed, onClose: () => { dismissed = true; showPair = false; render(); } });
+  if (screen) { renderScreen(screen, { token, cameraName, fpsOf: (id) => cameras.find((c) => c.id === id)?.video?.fps, onFreeze: (ms) => send({ type: 'freeze', at: ms }) }); markRecording(recording); }
+  pairChip.hidden = setupVisible;
   controls?.refresh();
   renderHealth(cameras.find((c) => c.id === currentCamera()));
 }
@@ -52,6 +57,7 @@ updates = createUpdateControl(() => token, () => {
 });
 setInterval(loadCameras, 10_000); // keeps camera health fresh
 
+setLogSink((o) => send({ type: 'displayLog', ...o }));
 link = connect(token, (m) => {
   if (m.type === 'hello') { if (boot && m.boot !== boot) location.reload(); boot = m.boot; }
   else if (m.type === 'status') { if (m.phones !== phones) dismissed = false; phones = m.phones; render(); }

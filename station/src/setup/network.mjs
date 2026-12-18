@@ -1,5 +1,10 @@
 import net from 'node:net';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 
 /** Only LAN targets: the probe/scan endpoints must not be a way to reach arbitrary hosts. */
 export function isLanHost(host) {
@@ -26,6 +31,29 @@ export function tcpOpen(host, port, timeoutMs = 700) {
 export function lanAddress() {
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal) return i.address;
+  return null;
+}
+
+/** `iw dev <if> link` -> {ssid, signalDbm}. Pure, so it is tested without a radio. */
+export function parseIwLink(text) {
+  const ssid = /^\s*SSID:\s*(.+)$/m.exec(text)?.[1]?.trim();
+  const signal = Number(/signal:\s*(-?\d+)/.exec(text)?.[1]);
+  return { ...(ssid && { ssid }), ...(Number.isFinite(signal) && { signalDbm: signal }) };
+}
+
+/**
+ * Which network the station is on, for the Pi screen and the phone: {type: 'wifi'|'ethernet', interface, address, ssid?, signalDbm?}
+ * (the Wi-Fi name needs `iw`, in the image; without it the type and address are still said). Null without a network.
+ */
+export async function networkInfo() {
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    const ip = (list ?? []).find((i) => i.family === 'IPv4' && !i.internal);
+    if (!ip) continue;
+    const wifi = existsSync(`/sys/class/net/${name}/wireless`);
+    const out = { type: wifi ? 'wifi' : 'ethernet', interface: name, address: ip.address };
+    if (wifi) Object.assign(out, parseIwLink((await run('iw', ['dev', name, 'link'], { timeout: 3000 }).catch(() => ({ stdout: '' }))).stdout));
+    return out;
+  }
   return null;
 }
 

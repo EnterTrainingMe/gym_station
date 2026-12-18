@@ -8,7 +8,7 @@ const ID = /^[a-z0-9-]+$/, NAME = /^[A-Za-z0-9_.-]+$/;
 
 /**
  * GET  /session            {on, id?, startedAt?, cameras?, warnings?}
- * POST /session {on}       start / stop the session (the visible switch)
+ * POST /session {on?, cameras?}  start / stop the session (the visible switch); cameras = ids to watch (null = all), remembered
  * GET  /sessions           past sessions with their files
  * GET  /sessions/:id/events.jsonl | /sessions/:id/:camera/:file   the data (token in the query, like clips)
  * DELETE /sessions/:id     not the running one
@@ -21,6 +21,12 @@ export const sessionRoutes = ({ dataDir, sessions, isAuthorized }) => async (req
     if (req.method === 'GET') return json(res, 200, sessions.info()), true;
     if (req.method === 'POST') {
       const body = await readJson(req);
+      if (body.cameras !== undefined) {
+        if (body.cameras !== null && !(Array.isArray(body.cameras) && body.cameras.every((c) => typeof c === 'string'))) throw new StationError('UNKNOWN', 'cameras must be a list of ids, or null for all');
+        if (body.cameras?.length === 0) throw new StationError('UNKNOWN', 'pick at least one camera');
+        await sessions.pick(body.cameras);
+        if (body.on === undefined) return json(res, 200, sessions.info()), true;
+      }
       if (typeof body.on !== 'boolean') throw new StationError('UNKNOWN', 'on must be true or false');
       return json(res, 200, body.on ? await sessions.start() : await sessions.stop('user')), true;
     }
