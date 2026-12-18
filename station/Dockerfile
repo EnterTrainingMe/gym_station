@@ -9,8 +9,9 @@ RUN dart compile exe bin/station_vbt.dart --target-os linux --target-arch ${TARG
 
 FROM node:22-slim
 # iw: the Wi-Fi name the station shows next to its QR code
+# wireplumber: wpctl, to put the Bluetooth speaker at full volume (it is separate from the stream volume)
 # bluez: bluetoothctl (talks to the host's bluetoothd over the mounted D-Bus); pipewire-bin: pw-play (plays into the host's PipeWire)
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg bluez pipewire-bin curl ca-certificates python3 python3-venv iw && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg bluez pipewire-bin curl ca-certificates python3 python3-venv iw wireplumber && rm -rf /var/lib/apt/lists/*
 # Offline neural voices (piper, arm64). A voice = /opt/voices/<lang>.onnx(+.json); a custom one goes in data/voices/ and wins.
 ARG PIPER_URL=https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz
 ARG VOICES=https://huggingface.co/rhasspy/piper-voices/resolve/main
