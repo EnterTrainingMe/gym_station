@@ -124,10 +124,14 @@ class Detector:
         return to_landmarks(kp)
 
 
-def extract(source, detector):
+def extract(source, detector, interval_ms=INTERVAL_MS, threads=None):
     """{durationMs, aspect, frames: [{t, p}], msPerFrame} for a video file or URL."""
     import cv2  # only here: the station worker (station_pose.py) needs no OpenCV
-    cap = cv2.VideoCapture(str(source))
+    if threads:  # decoding a 4K phone video takes every core otherwise
+        cv2.setNumThreads(threads)
+        cap = cv2.VideoCapture(str(source), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, threads])
+    else:
+        cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         raise RuntimeError(f"cannot open {source}")
     frames, aspect, due, t, spent, tried = [], None, 0.0, 0.0, 0.0, 0
@@ -151,7 +155,7 @@ def extract(source, detector):
         if points is not None:
             frames.append({"t": int(due), "p": points})
         while due <= t + 1:
-            due += INTERVAL_MS
+            due += interval_ms
     cap.release()
     if aspect is None:
         raise RuntimeError(f"no frame decoded from {source}")
@@ -163,7 +167,8 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("source")
     args.add_argument("--model", default="thunder", help="thunder, lightning, rtmpose (slower, stronger) or a .tflite path")
-    args.add_argument("--threads", type=int, default=4)
+    args.add_argument("--threads", type=int, help="cores to use (default: 4 for the model, all for decoding)")
+    args.add_argument("--interval", type=int, default=INTERVAL_MS, help="ms between two samples")
     args.add_argument("--bench", action="store_true", help="print the speed, not the track")
     a = args.parse_args()
     if a.model == "rtmpose":
@@ -171,8 +176,8 @@ if __name__ == "__main__":
 
         detector = rtm.Detector()
     else:
-        detector = Detector(a.model, a.threads)
-    result = extract(a.source, detector)
+        detector = Detector(a.model, a.threads or 4)
+    result = extract(a.source, detector, a.interval, a.threads)
     if a.bench:
         fps = 1000 / result["msPerFrame"]
         print(f"{a.model}: {result['msPerFrame']} ms/frame = {fps:.1f} fps, "
