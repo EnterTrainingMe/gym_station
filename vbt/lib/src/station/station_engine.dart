@@ -9,6 +9,8 @@ import '../pose/set_range_detector.dart';
 ///
 /// - `{type: start, lift: bench|squat|deadlift, aspect}` then frames
 ///   `{t, p}` → `armed` / `rep` / `phase` (`down`, `up`, `top`) events, `{type: stop}` → `summary`.
+/// - `{type: range, aspect, durationMs, reps?, frames}` → `range`: where the set
+///   of about `reps` reps is in a recording (`startMs` null = not found).
 /// - `{type: count, lift?, aspect, durationMs, frames}` → `counts`: every rep
 ///   counter on one whole track (the offline evaluation).
 class StationEngine {
@@ -30,6 +32,8 @@ class StationEngine {
         ];
       case 'count':
         return [_count(msg)];
+      case 'range':
+        return [_range(msg)];
       case null:
         final live = _live;
         if (live == null) return const [];
@@ -44,7 +48,12 @@ class StationEngine {
         // The phase the athlete is in, said when it changes (down / up / top), after the rep it ends.
         if (live.armedAtMs != null && live.phase != _phase) {
           _phase = live.phase;
-          out.add({'type': 'phase', 't': frame.tMs, 'phase': _phase, 'reps': live.reps});
+          out.add({
+            'type': 'phase',
+            't': frame.tMs,
+            'phase': _phase,
+            'reps': live.reps,
+          });
         }
         return out;
       default:
@@ -64,6 +73,24 @@ class StationEngine {
       aspectRatio: (msg['aspect'] as num).toDouble(),
       armAtStart: armAtStart,
     );
+  }
+
+  static Map<String, Object?> _range(Map<String, dynamic> msg) {
+    final range = SetRangeDetector.detect(
+      [
+        for (final f in msg['frames'] as List)
+          PoseFrame.fromJson(f as Map<String, dynamic>),
+      ],
+      aspectRatio: (msg['aspect'] as num).toDouble(),
+      durationMs: (msg['durationMs'] as num).toInt(),
+      expectedReps: (msg['reps'] as num?)?.toInt(),
+    );
+    return {
+      'type': 'range',
+      'startMs': range?.startMs,
+      'endMs': range?.endMs,
+      'reps': range?.reps ?? 0,
+    };
   }
 
   static Map<String, Object?> _count(Map<String, dynamic> msg) {

@@ -30,6 +30,7 @@ import { makeHandler } from './realtime/protocol.mjs';
 import { createArchive, scheduleArchiveSweep } from './archive/archive.mjs';
 import { archiveRoutes } from './archive/routes.mjs';
 import { createAnalysis } from './analysis/analysis.mjs';
+import { createSetClips } from './clips/setClip.mjs';
 
 const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = 'dev',
   DISPLAY_DIR = new URL('../../display', import.meta.url).pathname } = process.env;
@@ -68,7 +69,11 @@ const measureClip = (clipId) => analysis.enqueue(clipId);
 const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broadcast(m), say: (text, lang) => countdown.say(text, lang) });
 const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
 archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
+// A set marked done in the app: its clip is found by the reps, no Record button.
+const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip,
+  onCut: (cameraId, from, to) => { sessions.noteManual(cameraId, 'start', from); sessions.noteManual(cameraId, 'stop', to); } });
 const handler = makeHandler(DATA, manager, {
+  onSetDone: setClips,
   onSetInfo: (info) => { sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
   onClip: measureClip,

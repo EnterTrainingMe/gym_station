@@ -7,6 +7,8 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 |---|---|---|
 | phone → station | `{type:"startSet", cameraId}` | station timestamps the start; all clients get `recording on` |
 | phone → station | `{type:"startSet", cameraId, lift}` | the same during an event: `lift` = whose attempt it is, kept with the clip (see [Event](#event)) |
+| phone → station | `{type:"setDone", cameraId, key, sinceMs, reps?}` | a set was marked done in the app, `sinceMs` = how long ago it may have begun. No Record needed: see [Set clips](#set-clips-no-record-button). Ignored while that camera records by hand, and during an event |
+| station → all | `{type:"setClip", cameraId, key, clipId, reps}` or `{…, key, code}` | the answer: the clip of that set and the reps found in it (`0` = not found, the clip is the whole stretch) |
 | phone → station | `{type:"cancelSet", cameraId}` | the recording was started by mistake: stops it, no clip |
 | phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) on whole buffer segments, so it holds a little more; `clipFailed NO_FOOTAGE` when no recording was in progress (the station restarted) |
 | station → all | `{type:"recording", cameraId, on}` | display switches to that camera's live view + REC badge |
@@ -133,6 +135,12 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 `{type:"displayReport", error?, stats?}` (display → station, not relayed): errors go to `station.jsonl` as `display_error`, numbers (every 10 s) to `GET /diagnostics`, which also lists the station's last 10 measuring jobs (`analysis`).
 
 `{type:'refresh'}` (phone → station → everyone): the screen page reloads, then gets the snapshot (screen, set info, recordings in progress) again.
+
+## Set clips (no Record button)
+On `setDone` the station cuts the footage since the set began (15 to 150 s, from the ring buffer, no session needed), reads the
+skeleton at 5 fps, and asks the phone's set finder (`station_engine`, `{type:"range"}`) for the chain of movements closest to
+`reps`. Only that part (± 2 s) is kept; when nothing is found the whole stretch is, to trim by hand. The clip is `auto`, then
+measured like any other. One at a time; a search over 90 s is given up.
 
 ## Speaker and voice
 With a Bluetooth speaker connected, the station says the rest countdown (**three, two, one, go**) on the beat of the screen's own

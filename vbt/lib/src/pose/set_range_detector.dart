@@ -68,6 +68,7 @@ abstract final class SetRangeDetector {
     List<PoseFrame> frames, {
     required double aspectRatio,
     int? durationMs,
+    int? expectedReps,
   }) {
     if (frames.length < 4 || aspectRatio <= 0) return null;
     final sorted = [...frames]..sort((a, b) => a.tMs.compareTo(b.tMs));
@@ -82,6 +83,7 @@ abstract final class SetRangeDetector {
     final torso = _medianTorso(sorted, aspectRatio);
     if (torso == null) return null;
 
+    final minReps = math.max(1, math.min(_minReps, expectedReps ?? _minReps));
     _Candidate? best;
     for (final (name, left, right) in _joints) {
       final points = _gridMidpoints(sorted, buckets, left, right, aspectRatio);
@@ -93,18 +95,25 @@ abstract final class SetRangeDetector {
         if (raw.where((v) => !v.isNaN).length < 4) continue;
         final signal = PoseSignal.smooth(raw);
         final delta = _minSwingTorso * torso;
-        final reps = _regularChain(
+        for (final reps in _regularChains(
           signal,
           PoseSignal.turningPoints(signal, delta),
           delta,
-        );
-        final score = reps.length * (vertical ? 1.0 : _horizontalWeight);
-        if (reps.isNotEmpty && (best == null || score > best.score)) {
-          best = _Candidate('$name.${vertical ? 'y' : 'x'}', reps, score);
+        )) {
+          // Too short to be a set: it must not hide one that is long enough.
+          if (reps.length < minReps) continue;
+          final candidate = _Candidate(
+            '$name.${vertical ? 'y' : 'x'}',
+            reps,
+            vertical,
+          );
+          if (best == null || candidate.beats(best, expectedReps)) {
+            best = candidate;
+          }
         }
       }
     }
-    if (best == null || best.reps.length < _minReps) return null;
+    if (best == null) return null;
 
     final end = best.reps.last.endIndex * gridMs + _padMs;
     return SetRange(
@@ -118,9 +127,9 @@ abstract final class SetRangeDetector {
   }
 
   /// One rep = turning points i → i+2. Keeps reps of plausible duration whose
-  /// amplitude and period look like the typical one, then the longest chain
-  /// without a pause over [_maxGapMs].
-  static List<_Rep> _regularChain(
+  /// amplitude and period look like the typical one, grouped into chains without
+  /// a pause over [_maxGapMs].
+  static List<List<_Rep>> _regularChains(
     List<double> s,
     List<int> turns,
     double delta,
@@ -140,21 +149,19 @@ abstract final class SetRangeDetector {
       for (final r in reps) (r.endIndex - r.startIndex).toDouble(),
     ]);
 
-    var bestChain = <_Rep>[];
-    var chain = <_Rep>[];
+    final chains = <List<_Rep>>[];
     for (final r in reps) {
       final len = (r.endIndex - r.startIndex).toDouble();
       if (r.amplitude < 0.5 * amp || len < 0.5 * period || len > 2 * period) {
         continue;
       }
-      if (chain.isNotEmpty &&
-          (r.startIndex - chain.last.endIndex) * gridMs > _maxGapMs) {
-        chain = <_Rep>[];
+      if (chains.isEmpty ||
+          (r.startIndex - chains.last.last.endIndex) * gridMs > _maxGapMs) {
+        chains.add([]);
       }
-      chain.add(r);
-      if (chain.length > bestChain.length) bestChain = [...chain];
+      chains.last.add(r);
     }
-    return bestChain;
+    return chains;
   }
 
   /// The zigzag anchors an extremum at its *first* sample, so after a still
@@ -240,8 +247,24 @@ class _Rep {
 }
 
 class _Candidate {
-  const _Candidate(this.signal, this.reps, this.score);
+  const _Candidate(this.signal, this.reps, this.vertical);
   final String signal;
   final List<_Rep> reps;
-  final double score;
+  final bool vertical;
+
+  double get _score =>
+      reps.length * (vertical ? 1.0 : SetRangeDetector._horizontalWeight);
+  double get _amplitude =>
+      reps.fold(0.0, (sum, r) => sum + r.amplitude) / reps.length;
+
+  /// Without an expected count the longest chain wins. With one: the closest
+  /// count, then a vertical movement (walking is sideways), then the biggest.
+  bool beats(_Candidate other, int? expected) {
+    if (expected == null) return _score > other._score;
+    final miss = (reps.length - expected).abs();
+    final otherMiss = (other.reps.length - expected).abs();
+    if (miss != otherMiss) return miss < otherMiss;
+    if (vertical != other.vertical) return vertical;
+    return _amplitude > other._amplitude;
+  }
 }

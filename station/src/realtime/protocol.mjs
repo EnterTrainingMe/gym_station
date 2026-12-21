@@ -10,7 +10,7 @@ import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, d
 
 const HOLD_BEFORE_MS = 10_000; // the pre-roll and the segment it falls in
 
-export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate, onSetDone } = {}) {
   const startedAt = new Map(); // cameraId -> {at: epoch ms of startSet, release: lets the ring forget that footage}
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -86,7 +86,10 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
     // An athlete who does not want to be filmed is on the platform: nothing of it may be kept, on any camera.
     if (msg.type === 'privateLift') return onPrivate?.(msg.on === true);
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
-    if (msg.type === 'startSet') {
+    if (msg.type === 'setDone') {
+      // Recording by hand already covers the set; during an event nothing is cut without the athlete's consent.
+      if (!startedAt.has(msg.cameraId) && !event) onSetDone?.(msg);
+    } else if (msg.type === 'startSet') {
       // Refuse early with the real reason (wrong password, unplugged...) instead of failing 3 s after STOP.
       const st = await manager.statusOf(msg.cameraId);
       if (st.status === 'offline') {
