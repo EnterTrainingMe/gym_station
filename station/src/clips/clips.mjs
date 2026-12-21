@@ -10,12 +10,14 @@ import { log } from '../logging/log.mjs';
 
 const run = promisify(execFile);
 const PRE_S = 2;                 // pre-roll added before the tap
+const EVENT_TTL_MS = 7 * 86400e3;  // a lift of an event waits that long for the phone to send it
 const CLIP_TTL_MS = Number(process.env.CLIP_TTL_HOURS ?? 24) * 3600e3; // clips are pulled to the phone right away: keep one day
 
 export const clipPath = (dataDir, id) => `${dataDir}/clips/${id}.mp4`;
 export const thumbPath = (dataDir, id) => `${dataDir}/clips/${id}.jpg`;
 // What the phone measured on the clip (skeleton, speed curve): drawn by the display. Not `<id>.json`, the listing sidecar.
 export const overlayPath = (dataDir, id) => `${dataDir}/clips/${id}.overlay.json`;
+export const uploadPath = (dataDir, id) => `${dataDir}/clips/${id}.upload.json`; // sent to the video storage: clips/upload.mjs
 export const analysisPath = (dataDir, id) => `${dataDir}/clips/${id}.analysis.json`; // the station's own measuring: src/analysis/
 
 /** The clip's thumbnail, made on first use. A frame just after the 2 s pre-roll (the start for a shorter clip). */
@@ -110,32 +112,47 @@ export async function deleteClip(dataDir, id) {
   await rm(thumbPath(dataDir, id), { force: true });
   await rm(overlayPath(dataDir, id), { force: true });
   await rm(analysisPath(dataDir, id), { force: true });
+  await rm(uploadPath(dataDir, id), { force: true });
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. */
-export async function listClips(dataDir, limit = 40) {
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, lift?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. [eventId] = every clip of that event, however many. */
+export async function listClips(dataDir, { limit = 40, eventId } = {}) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
     const m = /^([0-9a-f-]{36})\.json$/.exec(n);
     if (!m) continue;
     try {
       const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
+      if (eventId && meta.lift?.eventId !== eventId) continue;
       const mp4 = await stat(clipPath(dataDir, m[1]));
       const a = await readFile(analysisPath(dataDir, m[1]), 'utf8').then(JSON.parse).catch(() => null);
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(meta.lift && { lift: meta.lift }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
-  return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
+  return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, eventId ? undefined : limit);
 }
 
-/** Deletes everything in data/clips older than [ttlMs] (mp4, sidecar json, leftovers). Returns how many files went. */
+/** Clips of an event that were never sent: the only copy of somebody's lift. */
+async function unsentLifts(dir, names) {
+  const out = new Set();
+  for (const n of names) {
+    const id = /^([0-9a-f-]{36})\.json$/.exec(n)?.[1];
+    if (!id) continue;
+    const read = (f) => readFile(`${dir}/${f}`, 'utf8').then(JSON.parse).catch(() => null);
+    if ((await read(n))?.lift && (await read(`${id}.upload.json`))?.state !== 'sent') out.add(id);
+  }
+  return out;
+}
+
+/** Deletes everything in data/clips older than [ttlMs] (mp4, sidecar json, leftovers); unsent lifts of an event after 7 days. Returns how many files went. */
 export async function sweepClips(dataDir, { ttlMs = CLIP_TTL_MS, now = Date.now() } = {}) {
   const dir = `${dataDir}/clips`;
   let removed = 0;
-  for (const n of await readdir(dir).catch(() => [])) {
+  const names = await readdir(dir).catch(() => []), unsent = await unsentLifts(dir, names);
+  for (const n of names) {
     try {
-      if (now - (await stat(`${dir}/${n}`)).mtimeMs > ttlMs) { await rm(`${dir}/${n}`, { force: true }); removed++; }
+      if (now - (await stat(`${dir}/${n}`)).mtimeMs > (unsent.has(n.slice(0, 36)) ? Math.max(ttlMs, EVENT_TTL_MS) : ttlMs)) { await rm(`${dir}/${n}`, { force: true }); removed++; }
     } catch { /* vanished meanwhile */ }
   }
   return removed;

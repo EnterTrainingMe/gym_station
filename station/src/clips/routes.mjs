@@ -3,10 +3,13 @@ import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
 import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
 
-export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null }) => async (req, res, u) => {
+export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null, uploads = null }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
-    return json(res, 200, await listClips(dataDir)), true;
+    const eventId = Number(u.searchParams.get('event')) || undefined;
+    const clips = await listClips(dataDir, { eventId });
+    // Where each lift of the event stands on its way to the video storage.
+    return json(res, 200, eventId && uploads ? await Promise.all(clips.map(async (c) => ({ ...c, upload: await uploads.stateOf(c.clipId) }))) : clips), true;
   }
   if (u.pathname === '/clips/import' && req.method === 'POST') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
@@ -18,8 +21,13 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analys
   const jpg = /^\/clips\/([0-9a-f-]{36})\.jpg$/.exec(u.pathname);
   const over = /^\/clips\/([0-9a-f-]{36})\/overlay$/.exec(u.pathname);
   const measure = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/analyze$/.exec(u.pathname);
-  if (!m && !del && !jpg && !over && !measure) return false;
+  const send = req.method === 'POST' && uploads && /^\/clips\/([0-9a-f-]{36})\/upload$/.exec(u.pathname);
+  if (!m && !del && !jpg && !over && !measure && !send) return false;
   if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  if (send) {
+    try { await uploads.enqueue(send[1], await readJson(req)); json(res, 202, { ok: true }); } catch (e) { sendError(res, e); }
+    return true;
+  }
   if (measure) { // Measure / retry: replaces whatever was measured before, the phone's result included
     if (!analysis) return json(res, 503, { code: 'ANALYSIS_UNAVAILABLE', message: 'this station does not measure' }), true;
     if (!(await stat(clipPath(dataDir, measure[1])).catch(() => null))) return json(res, 404, { code: 'NO_FOOTAGE', message: 'clip not found (expired?)' }), true;

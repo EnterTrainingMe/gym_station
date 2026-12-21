@@ -42,7 +42,7 @@ test('withLive: starting a set switches to that camera unless it is already on s
 
 test('handler: the screen is stored, broadcast and replayed to a new client; a removed camera falls back', async () => {
   let cams = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
-  const handle = makeHandler('/tmp', { list: () => cams, statusOf: async () => ({ status: 'online' }) });
+  const handle = makeHandler('/nowhere', { list: () => cams, statusOf: async () => ({ status: 'online' }) });
   const sent = [];
   assert.deepEqual(handle.snapshot()[0], { type: 'screen', panes: [{ kind: 'live', cameraId: 'a' }] }); // default
   await handle({ type: 'screen', panes: [{ kind: 'live', cameraId: 'b' }] }, (m) => sent.push(m));
@@ -57,7 +57,7 @@ test('handler: the screen is stored, broadcast and replayed to a new client; a r
 });
 
 test('playback commands are relayed clean, the playhead is replayed to a late phone', async () => {
-  const handle = makeHandler('/tmp', { list: () => [{ id: 'a' }] });
+  const handle = makeHandler('/nowhere', { list: () => [{ id: 'a' }] });
   const sent = [];
   const all = (m) => sent.push(m);
   await handle({ type: 'playback', pane: 0, action: 'step', value: -1, junk: 1 }, all);
@@ -97,7 +97,7 @@ test('cleanSetInfo keeps tempo, complex format and wearables', () => {
 });
 
 test('a display report goes to the diagnostics, not to the phones', async () => {
-  const handle = makeHandler('/tmp', { list: () => [{ id: 'a' }] }), sent = [];
+  const handle = makeHandler('/nowhere', { list: () => [{ id: 'a' }] }), sent = [];
   await handle({ type: 'displayReport', stats: [{ cameraId: 'a', delayS: 20 }], error: { details: 'stuck', fatal: true } }, (m) => sent.push(m));
   assert.deepEqual(sent, []);
   assert.equal(handle.display().stats[0].delayS, 20);

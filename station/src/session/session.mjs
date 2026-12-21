@@ -8,6 +8,7 @@ import { log } from '../logging/log.mjs';
 
 const GB = 1024 ** 3;
 const MAX_MS = Number(process.env.SESSION_MAX_HOURS ?? 4) * 3600e3;   // a forgotten session stops itself
+const EVENT_MAX_MS = Math.max(MAX_MS, 12 * 3600e3);                   // a competition: 225 lifts take a whole day
 const MIN_FREE = Number(process.env.MIN_FREE_GB ?? 2) * GB;           // below: no more cuts; below half: the session stops
 const NO_PHONE_MS = 15 * 60e3;                                       // nobody connected (the hub already forgives 10 min of backgrounding)
 const RESUME_MS = 10 * 60e3;                                         // a Pi that rebooted resumes a session this fresh
@@ -25,6 +26,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   const pickedFile = `${dataDir}/session-cameras.json`;
   const loaded = readFile(pickedFile, 'utf8').then((t) => { const l = JSON.parse(t); if (Array.isArray(l)) picked = l.map(String); }).catch(() => {});
   const wanted = () => manager.list().filter((c) => !picked || picked.includes(c.id));
+  let eventId = null;        // the competition running: longer session, and what it cuts belongs to that event
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
   const info = () => (s
@@ -54,7 +56,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
       }
       if (sess.lowDisk) { sess.queue.push(JSON.stringify({ t: now(), type: 'skip', cameraId, why: 'disk low', fromMs, toMs })); return; }
       try {
-        const clipId = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, sessionId: sess.id, activeS: iv.activeS });
+        const clipId = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, sessionId: sess.id, activeS: iv.activeS, ...(eventId && { lift: { eventId } }) });
         sess.queue.push(JSON.stringify({ t: now(), type: 'clip', cameraId, clipId, fromMs, toMs, activeS: iv.activeS }));
         broadcast({ type: 'autoClip', cameraId, clipId });
         onClip(clipId);
@@ -98,7 +100,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     if (free < MIN_FREE && !s.lowDisk) { s.lowDisk = true; warn('DISK_LOW', `${Math.round(free / GB * 10) / 10} GB free`); }
     if (free >= MIN_FREE * 1.5) s.lowDisk = false;
     if (free < MIN_FREE / 2) return void stop('DISK_LOW');
-    if (now() - s.startedAt > MAX_MS) return void stop('MAX_DURATION');
+    if (now() - s.startedAt > (eventId ? EVENT_MAX_MS : MAX_MS)) return void stop('MAX_DURATION');
     if (phones() === 0) { s.noPhoneSince ??= now(); if (now() - s.noPhoneSince > NO_PHONE_MS) return void stop('NO_PHONE'); } else s.noPhoneSince = null;
     await writeActive();
     await flushEvents();
@@ -157,6 +159,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
 
   return {
     info, start, stop, resume, pick, activeId: () => s?.id ?? null, watching: (cameraId) => !!s?.cams.has(cameraId),
+    noteEvent(id) { eventId = id ?? null; },
     noteSetInfo(i) { if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
     noteManual(cameraId, phase, atMs = now()) {
       if (!s) return;

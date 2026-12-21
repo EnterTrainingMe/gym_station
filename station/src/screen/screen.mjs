@@ -1,3 +1,5 @@
+import { cleanLoading } from '../event/event.mjs';
+
 // What the Pi screen shows, kept HERE (not in the page) so a reloaded display, or a second phone, gets the same picture.
 // Screen = {panes, pip?, hide?, delay?, debug?} (docs/protocol.md). Pane = {kind:'live', cameraId} | {kind:'clip', clipId, cameraId?, label?}
 const UUID = /^[0-9a-f-]{36}$/;
@@ -45,6 +47,8 @@ export function cleanSetInfo(info) {
   const out = { exercise: str(info.exercise), set: str(info.set, 20), weight: str(info.weight, 30), reps: str(info.reps, 30), hint: str(info.hint, 300) };
   for (const [k, max] of [['rpe', 10], ['next', 120], ['tempo', 30], ['format', 120], ['wearables', 80]]) if (str(info[k], max)) out[k] = str(info[k], max);
   for (const k of ['restEndsAt', 'restS', 'holdStartedAt', 'holdS']) if (num(info[k])) out[k] = info[k];
+  const loading = cleanLoading(info.loading); // the plates to put on, drawn
+  if (loading) out.loading = loading;
   if (['en', 'fr', 'pl'].includes(info.lang)) out.lang = info.lang; // the app's language: the countdown is spoken in it
   return out.exercise ? out : null; // nothing to show without an exercise
 }

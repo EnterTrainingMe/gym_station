@@ -7,6 +7,7 @@ import { log } from '../logging/log.mjs';
 // Everything before the last local midnight is deleted: "today only".
 const NAME = /^(\d+)_(\d+)\.ts$/;
 const GAP_MS = 1500;       // a hole bigger than this between two segments is a hole in the footage
+const HIDE_BEFORE_MS = 10_000; // the athlete walks to the bar before the call
 const THUMB_STEP_MS = 10_000;
 
 export const midnightOf = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -29,11 +30,13 @@ export function spansOf(segs) {
 
 export function createArchive({ dataDir, now = Date.now, ffmpeg = 'ffmpeg' }) {
   let enabled = () => false;
+  const hidden = []; // [{from, to}]: moments nobody may replay (an athlete who refused to be filmed)
   let thumbChain = Promise.resolve(); // one ffmpeg at a time: the Pi has other work
 
   /** Called with every finished ring segment (the ring's own file path and index entry). */
   async function offer(cameraId, path, seg) {
     if (!enabled(cameraId) || !seg) return;
+    if (hidden.some((h) => seg.startMs < h.to && seg.startMs + seg.durS * 1000 > h.from)) return;
     const dir = archiveDir(dataDir, cameraId);
     try {
       await mkdir(dir, { recursive: true });
@@ -41,6 +44,18 @@ export function createArchive({ dataDir, now = Date.now, ffmpeg = 'ffmpeg' }) {
       await link(path, to).catch((e) => (e.code === 'EXDEV' ? copyFile(path, to) : e.code === 'EEXIST' ? null : Promise.reject(e)));
     } catch (e) { log('warn', 'archive_failed', { cameraId, message: e.message }); }
   }
+
+  /** From now on nothing is archived, on any camera, until [show]; the last seconds are deleted too. */
+  async function hide() {
+    const range = { from: now() - HIDE_BEFORE_MS, to: Infinity };
+    hidden.push(range);
+    for (const cam of await readdir(`${dataDir}/archive`).catch(() => [])) {
+      const dir = archiveDir(dataDir, cam);
+      for (const s of await segments(cam)) if (s.endMs > range.from) await rm(`${dir}/${s.name}`, { force: true });
+      for (const t of await readdir(`${dir}/thumbs`).catch(() => [])) if (parseInt(t, 10) + THUMB_STEP_MS > range.from) await rm(`${dir}/thumbs/${t}`, { force: true });
+    }
+  }
+  const show = () => { for (const h of hidden) h.to = Math.min(h.to, now()); hidden.splice(0, hidden.length - 3); };
 
   async function segments(cameraId) { return parseNames(await readdir(archiveDir(dataDir, cameraId)).catch(() => [])); }
 
@@ -131,7 +146,7 @@ export function createArchive({ dataDir, now = Date.now, ffmpeg = 'ffmpeg' }) {
     return { cameraId, dir: archiveDir(dataDir, cameraId), closedUntil: async () => {}, index: { covering: (a, b) => segs.filter((s) => s.endMs > a && s.startMs < b) } };
   }
 
-  return { asRing, offer, overview, sweep, trim, firstMs, active: () => enabled(), thumbnail, playlist, setEnabled: (fn) => { enabled = fn; } };
+  return { hide, show, asRing, offer, overview, sweep, trim, firstMs, active: () => enabled(), thumbnail, playlist, setEnabled: (fn) => { enabled = fn; } };
 }
 
 /** At boot and hourly: a Pi that was off past midnight must not keep yesterday. */

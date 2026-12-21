@@ -1,3 +1,5 @@
+import { platesView } from '../plates/plates.js';
+
 // The current set, like the Apple Watch app: a rest countdown while resting, otherwise the set to do (a hold counts up),
 // and what comes next. info = docs/protocol.md `setInfo`, or null.
 const el = document.getElementById('setinfo');
@@ -11,12 +13,14 @@ export function renderSetInfo(info) {
   document.body.classList.toggle('has-set', !!info);
   if (!info) return;
   el.innerHTML = '<div class="ex"></div><div class="format"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
-    + '<div class="load"></div><div class="meta"></div><div class="extra"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
+    + '<div class="load"></div><div class="toload"></div><div class="meta"></div><div class="extra"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
   const $ = (c) => el.querySelector(c);
   const put = (c, text) => { $(c).textContent = text ?? ''; $(c).hidden = !text; };
   put('.ex', info.exercise);
   put('.format', info.format);
   put('.hint', info.hint && `💡 ${info.hint}`);
+  const plates = platesView(info.loading); // during the rest too: that is when the bar is loaded
+  if (plates) $('.toload').append(plates);
   const load = [info.reps, info.weight].filter(Boolean).join(' @ ');
   const tick = () => {
     const resting = (info.restEndsAt ?? 0) > Date.now();

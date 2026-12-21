@@ -40,6 +40,32 @@
   #setinfo .bar div{height:100%;background:#ffb74a}
   #setinfo .hint{font-size:1.8vw;color:#ffd54a;line-height:1.3}
   #setinfo .next{margin-top:auto;font-size:1.8vw;line-height:1.3} #setinfo .next small{display:block;opacity:.5}
+  /* plates of one side: on the set card and in an event */
+  .plates .sleeve{height:12vh;display:flex;align-items:center;gap:3px;position:relative;max-width:22vw}
+  .plates .sleeve::before{content:'';position:absolute;left:0;right:0;height:1.6vh;background:#9a9a9a;border-radius:3px;z-index:0}
+  .plates i{position:relative;z-index:1;flex:0 1 auto;min-width:0;box-sizing:border-box;border:1px solid #0006;border-radius:4px;display:flex;align-items:center;justify-content:center;font:700 1.1vw system-ui,sans-serif}
+  .plates i.collar{background:#555;height:24%;min-width:.8vw;flex:none;width:.8vw}
+  .plates .platestext{font-size:1.4vw;margin-top:1vh;opacity:.85}
+  /* an event: the ranking over everything, or a column beside the live camera like the set card */
+  body.has-event #setinfo,body.has-event #livecount,body.has-event #pairchip{display:none} body.has-event #screen{right:0}
+  body.has-lift #screen{right:30vw} body.has-lift #pip{right:calc(30vw + 12px)}
+  #event{position:absolute;z-index:4;font-variant-numeric:tabular-nums;box-sizing:border-box;background:#0b0b0f}
+  #event[hidden],#event.live{display:none}
+  #event.board{inset:0;padding:3vh 3vw;display:flex;flex-direction:column;gap:2vh}
+  #event h1{margin:0;font-size:4vh;color:#7fd0ff}
+  #event .tablebox{flex:1;min-height:0;overflow:hidden}
+  #event table{width:100%;border-collapse:collapse;font-size:min(calc(var(--row)*.48),var(--col))}
+  #event tr{height:var(--row);border-bottom:1px solid #2a2a35} #event th{opacity:.6;font-weight:600;font-size:.8em}
+  #event td,#event th{text-align:center;padding:0 .3vw;white-space:nowrap} #event .name{text-align:left;font-weight:700;max-width:18vw;overflow:hidden;text-overflow:ellipsis}
+  #event th.lift{border-left:1px solid #2a2a35;overflow:hidden;text-overflow:ellipsis} #event tr.up{background:#17324a} #event td.done{color:#6ddc7a} #event td.failed{color:#ff7a7a;text-decoration:line-through} #event td.pending{color:#ffd54a} #event td.total{font-weight:800}
+  #event footer{display:flex;gap:4vw;align-items:center;min-height:16vh} #event footer .second{margin-left:auto}
+  #event .lifter{display:flex;flex-direction:column;line-height:1.25;min-width:0} #event .lifter small{font-size:1.3vw;color:#ffb74a;text-transform:uppercase;letter-spacing:.06em}
+  #event .lifter b{font-size:2.6vw} #event .lifter span{font-size:1.6vw;opacity:.8} #event .second{opacity:.75}
+  #event.lift{top:0;right:0;bottom:0;width:30vw;padding:56px 1.5vw 24px;border-left:3px solid #333;display:flex;flex-direction:column;gap:2vh;overflow:hidden}
+  #event .ex{font-size:1.8vw;color:#7fd0ff;font-weight:700} #event .who{font-size:3.4vw;font-weight:800;line-height:1.1;overflow-wrap:anywhere} #event .kg{font-size:5.5vw;font-weight:800;line-height:1}
+  #event .clock{font-size:4.5vw;font-weight:700} #event .clock.late{color:#ff7a7a}
+  #event .result{font-size:2.6vw;padding:1.2vh 1vw;border-radius:12px;color:#000} #event .result.good{background:#6ddc7a} #event .result.no{background:#ff7a7a}
+  #event .after{margin-top:auto;display:flex;flex-direction:column;gap:1.5vh} #event.lift .after .second b{font-size:1.8vw} #event.lift .after .second span{font-size:1.3vw}
   /* The camera player is a cross-origin iframe that swallows mouse events: this strip catches the mouse above it. */
   #hot{position:fixed;top:0;left:0;right:0;height:90px;z-index:9}
   #setup .hint{font-size:22px;line-height:1.8;margin-top:28px} .code{font-size:2.4em;letter-spacing:.15em;color:#fff}
@@ -95,6 +121,7 @@
 <div id="screen"></div>
 <div id="pip" hidden></div>
 <div id="setinfo" hidden></div>
+<div id="event" hidden></div>
 <script src="./vendor/hls.min.js"></script>
 <script type="module" src="./main.js"></script>
 </body></html>

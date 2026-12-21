@@ -1,5 +1,6 @@
 import { readFileSync, writeFile } from 'node:fs';
 import { join } from 'node:path';
+import { cleanEvent, cleanLift } from '../event/event.mjs';
 import { cutFrom } from '../clips/clips.mjs';
 import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
@@ -9,10 +10,11 @@ import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, d
 
 const HOLD_BEFORE_MS = 10_000; // the pre-roll and the segment it falls in
 
-export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate } = {}) {
   const startedAt = new Map(); // cameraId -> {at: epoch ms of startSet, release: lets the ring forget that footage}
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
+  let event = null; // the competition the phone runs
   let playhead = []; // where each recording on screen is, as the display last said
   let display = null; // {at, stats}: how the screen's videos were doing, as it last said
   const ids = () => manager.list().map((c) => c.id);
@@ -29,7 +31,7 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
   const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids().includes(lastCamera) ? lastCamera : ids()[0]));
 
   /** What a newly connected client must know at once (the display after a reload, a second phone). */
-  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : []), ...[...startedAt.keys()].map((cameraId) => ({ type: 'recording', cameraId, on: true }))];
+  const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(event ? [{ type: 'event', event }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : []), ...[...startedAt.keys()].map((cameraId) => ({ type: 'recording', cameraId, on: true }))];
 
   async function handle(msg, all) {
     if (msg.type === 'screen') {
@@ -76,6 +78,13 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
       onSetInfo?.(setInfo);
       return all({ type: 'setInfo', info: setInfo });
     }
+    if (msg.type === 'event') {
+      event = cleanEvent(msg.event);
+      onEvent?.(event);
+      return all({ type: 'event', event });
+    }
+    // An athlete who does not want to be filmed is on the platform: nothing of it may be kept, on any camera.
+    if (msg.type === 'privateLift') return onPrivate?.(msg.on === true);
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
     if (msg.type === 'startSet') {
       // Refuse early with the real reason (wrong password, unplugged...) instead of failing 3 s after STOP.
@@ -86,11 +95,16 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
       }
       startedAt.get(msg.cameraId)?.release();
       const at = Date.now();
-      startedAt.set(msg.cameraId, { at, release: manager.ring?.(msg.cameraId)?.hold(at - HOLD_BEFORE_MS) ?? (() => {}) });
+      startedAt.set(msg.cameraId, { at, lift: cleanLift(msg.lift), release: manager.ring?.(msg.cameraId)?.hold(at - HOLD_BEFORE_MS) ?? (() => {}) });
       onManual?.(msg.cameraId, 'start');
       all({ type: 'recording', cameraId: msg.cameraId, on: true });
       const cur = screen(), live = withLive(cur, msg.cameraId);
       if (live !== cur) { choose(live); all({ type: 'screen', ...screen() }); }
+    } else if (msg.type === 'cancelSet') { // called by mistake: no clip
+      startedAt.get(msg.cameraId)?.release();
+      if (!startedAt.delete(msg.cameraId)) return;
+      onManual?.(msg.cameraId, 'stop');
+      all({ type: 'recording', cameraId: msg.cameraId, on: false });
     } else if (msg.type === 'stopSet') {
       const set = startedAt.get(msg.cameraId);
       // The station restarted during the set: say so, the phone is waiting for a clip.
@@ -98,7 +112,7 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip } = 
       startedAt.delete(msg.cameraId);
       onManual?.(msg.cameraId, 'stop');
       all({ type: 'recording', cameraId: msg.cameraId, on: false });
-      try { const clipId = await cutFrom(manager)(dataDir, msg.cameraId, set.at, Date.now()); all({ type: 'clipReady', cameraId: msg.cameraId, clipId }); onClip?.(clipId); }
+      try { const clipId = await cutFrom(manager)(dataDir, msg.cameraId, set.at, Date.now(), set.lift ? { lift: set.lift } : {}); all({ type: 'clipReady', cameraId: msg.cameraId, clipId, ...(set.lift && { lift: set.lift }) }); onClip?.(clipId); }
       catch (e) {
         const code = e instanceof StationError ? e.code : 'UNKNOWN';
         log('error', 'clip_failed', { cameraId: msg.cameraId, code, message: e.message });

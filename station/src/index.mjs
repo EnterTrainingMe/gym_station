@@ -11,6 +11,7 @@ import { delayedRoutes } from './buffer/delayed.mjs';
 import { setupRoutes } from './setup/routes.mjs';
 import { pairRoutes } from './pairing/routes.mjs';
 import { diagnosticsRoutes } from './diagnostics/routes.mjs';
+import { createUploads } from './clips/upload.mjs';
 import { clipRoutes } from './clips/routes.mjs';
 import { createUpdates } from './update/updates.mjs';
 import { updateRoutes } from './update/routes.mjs';
@@ -61,6 +62,7 @@ const countdown = createCountdown({
 speech.voices().then((langs) => langs.forEach((l) => speech.prepare(WORDS[l], l)));
 // Each set filmed here is measured here (skeleton + bar speed, src/analysis/), one at a time.
 const analysis = createAnalysis({ dataDir: DATA, broadcast: (m) => hub.broadcast(m) });
+const uploads = createUploads({ dataDir: DATA, broadcast: (m) => hub.broadcast(m) });
 const measureClip = (clipId) => analysis.enqueue(clipId);
 // The live rep counter (+ phases, one generic spoken line): fed by the session's pose worker, shown on the screen and the phones.
 const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broadcast(m), say: (text, lang) => countdown.say(text, lang) });
@@ -70,6 +72,12 @@ const handler = makeHandler(DATA, manager, {
   onSetInfo: (info) => { sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
   onClip: measureClip,
+  onEvent: (event) => { sessions.noteEvent(event?.id); if (!event) archive.show(); },
+  onPrivate: (on) => {
+    for (const c of manager.list()) sessions.noteManual(c.id, on ? 'start' : 'stop'); // the session cuts no clip of that moment either
+    if (on) archive.hide().catch((e) => log('error', 'archive_hide_failed', { message: e.message }));
+    else archive.show();
+  },
 });
 const updates = createUpdates({ dataDir: DATA, current: VERSION, isBusy: () => handler.snapshot().some((m) => m.type === 'recording') });
 updates.start();
@@ -84,7 +92,7 @@ const server = createServer([
   setupRoutes({ isAuthorized }),
   archiveRoutes({ dataDir: DATA, archive, isAuthorized, cut: async (cameraId, from, to) => cutClip(DATA, await archive.asRing(cameraId), from, to, { fps: manager.list().find((c) => c.id === cameraId)?.video?.fps, saved: true }) }),
   sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),
-  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis }),
+  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis, uploads }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself

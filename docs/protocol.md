@@ -6,6 +6,8 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | Direction | Message | Effect |
 |---|---|---|
 | phone → station | `{type:"startSet", cameraId}` | station timestamps the start; all clients get `recording on` |
+| phone → station | `{type:"startSet", cameraId, lift}` | the same during an event: `lift` = whose attempt it is, kept with the clip (see [Event](#event)) |
+| phone → station | `{type:"cancelSet", cameraId}` | the recording was started by mistake: stops it, no clip |
 | phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) on whole buffer segments, so it holds a little more; `clipFailed NO_FOOTAGE` when no recording was in progress (the station restarted) |
 | station → all | `{type:"recording", cameraId, on}` | display switches to that camera's live view + REC badge |
 | station → all | `{type:"clipReady", cameraId, clipId}` | phone downloads `GET /clips/<clipId>.mp4?token=` |
@@ -21,6 +23,9 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | station → all | `{type:"analysis", clipId, state, code?}` | the station's own measuring of a clip: `queued`, `running`, `done`, `failed` (+ `code`). See "Measuring on the station" |
 | station → all | `{type:"say", text, lang}` | a word of the rest countdown, on its beat. Sent to everyone whether or not a speaker is connected; a phone that opted in speaks it with its own TTS (the display ignores it). Later live cues use the same message |
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
+| phone → station → all | `{type:"event", event}` | a competition: ranking or lift card on the screen (`event:null` ends it); kept and replayed. See [Event](#event) |
+| phone → station | `{type:"privateLift", on}` | an athlete who refused to be filmed is on the platform (see [Event](#event)) |
+| station → all | `{type:"upload", clipId, state}` | `queued`, `sending`, `sent`, `failed` |
 
 Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
 screen). `action`: `play`, `pause`, `step` (`value` frames, negative = back; pauses), `skip` (`value` seconds from here), `seek` (`value` =
@@ -33,7 +38,25 @@ view unless it is already shown. If a camera disappears the screen falls back to
 
 `info` = `{lang?:"en"|"fr"|"pl", exercise, set?:"2/4", weight?:"100 kg", reps?:"5", rpe?, next?:"Squat 5@100kg", restEndsAt?:<epoch ms>, restS?, holdStartedAt?:<epoch ms>, holdS?, hint?}`:
 what the Apple Watch app shows, in a column beside the video. The display counts the rest (and a hold) itself; `hint` is the coach's one-line cue for the next set (JpecTrainer's `coachCue` on the previous one). Strings are
-trimmed and capped by the station (`hint` 300 chars). Also `tempo` ("3 - 1 - 1 - 0", only when not the default), `format` (the movements of a complex / superset, "Clean + Jerk") and `wearables` ("Belt, Knee sleeves").
+trimmed and capped by the station (`hint` 300 chars). Also `tempo` ("3 - 1 - 1 - 0", only when not the default), `format` (the movements of a complex / superset, "Clean + Jerk") and `wearables` ("Belt, Knee sleeves"),
+and `loading` = `{bar, collar, plates:[25, 10]}` (kg, plates of ONE side, inside to outside): drawn on the card, during the rest too.
+
+## Event
+A weightlifting / powerlifting competition is run by the phone; the station shows and tags, it computes no result and stores no name with a clip.
+
+`event` = `{id, title?, lang?, view:"board"|"lift", columns:[{name:"Snatch", attempts:3}], rows:[{name, total, cells:[{text, state}]}], current?, next:[Lifter]}`,
+`state` = `missing`, `pending`, `done`, `failed`. `Lifter` = `{name, exercise?, attempt?:"2/3", weight?:"80 kg", loading?}`; `current` adds `endsAt?`
+(epoch ms, the clock) and `result?` (`good`/`no`). `board` = the ranking over the whole screen, with the next athlete's plates; `lift` = the live
+camera with a column. `cells` follow the columns, attempt by attempt. At most 100 rows, 12 columns of 10 attempts and 3 `next`.
+
+- **Tag**: `lift` = `{eventId, userId, referenceSetId}`. It is in the clip's sidecar, `clipReady` and `GET /clips`. Without athlete and set it is an
+  "Unknown" clip: that is what a running session cuts during an event.
+- `GET /clips?event=<id>`: every clip of the event (no limit of 40), each with `upload` (`queued`, `sending`, `sent`, `failed`, or absent).
+- `POST /clips/:id/upload` `{uploadUrl, headers}` → 202: the station sends the file itself, one at a time. Only `https://*.r2.cloudflarestorage.com`
+  (`HOST_NOT_ALLOWED` otherwise). What was waiting when the station restarted has no `upload`: ask again.
+- While an event is set, a session lasts 12 h instead of 4. A clip of an event is kept 7 days, or the usual 24 h once sent.
+- `privateLift on:true`: the session cuts nothing of that moment and the day's archive neither keeps it nor the 10 s before. `on:false` ends it
+  (so does `event:null`). The live picture on the screen is not touched.
 
 **Overlay** (what the phone measured on a clip, `PUT /clips/:id/overlay`) = `{range?:{start,end}, measures?, pose?}`, every time on
 the timeline of the clip the **station** holds (the phone adds its trim offset, so the trimmed video is never re-uploaded).

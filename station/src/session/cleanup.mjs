@@ -21,7 +21,7 @@ export async function treeInfo(path) {
   return { size, newest };
 }
 
-/** Automatic clips are scratch footage: when they pass [maxBytes] the oldest go first. Manual clips are never touched here. */
+/** Automatic clips are scratch footage: when they pass [maxBytes] the oldest go first. Manual clips, and an event's unsent ones, are never touched here. */
 export async function sweepAutoClips(dataDir, { maxBytes = AUTO_CLIPS_MAX_BYTES } = {}) {
   const dir = `${dataDir}/clips`, autos = [];
   for (const n of await readdir(dir).catch(() => [])) {
@@ -30,6 +30,7 @@ export async function sweepAutoClips(dataDir, { maxBytes = AUTO_CLIPS_MAX_BYTES 
     try {
       const meta = JSON.parse(await readFile(`${dir}/${n}`, 'utf8'));
       if (!meta.auto) continue;
+      if (meta.lift && JSON.parse(await readFile(`${dir}/${m[1]}.upload.json`, 'utf8').catch(() => '{}')).state !== 'sent') continue; // an event's: the only copy until it is sent
       const size = (await stat(`${dir}/${m[1]}.mp4`)).size;
       autos.push({ id: m[1], size, at: meta.startedAt ?? 0 });
     } catch { /* half-written or gone: the ttl sweep deals with leftovers */ }
