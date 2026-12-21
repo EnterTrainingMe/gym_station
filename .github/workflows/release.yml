@@ -1,4 +1,4 @@
-# After merging a feature branch to master: git tag v1.2.0 && git push origin v1.2.0  ->  image + GitHub release notes; stations offer the update.
+# From master: git tag v1.2.0 && git push origin v1.2.0  ->  image + GitHub release notes; stations offer the update.
 name: release
 on:
   push:

@@ -41,10 +41,9 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `display/live` `playback` `measures` `onboarding` `realtime` | the screen page, one folder per feature |
 
 ## Updates
-**Rule: every change reaches `master` through a branch + PR, and every update is a version tag.** Work on `feat/<what>` or
-`fix/<what>` (PR title = what the station gains, it becomes the release note), merge to `master`, then tag the merge
-commit with the next `vX.Y.Z` (minor = new feature, patch = fix). The tag builds the image and a GitHub Release whose notes list
-the merged PRs, so each version's content is on https://github.com/EnterTrainingMe/gym_station/releases. Never tag an unmerged branch.
+**Rule: everything goes straight to `master`, no pull requests, and every update is a version tag.** Tag the tested commit with the
+next `vX.Y.Z` (minor = new feature, patch = fix). The tag builds the image and a GitHub Release:
+https://github.com/EnterTrainingMe/gym_station/releases.
 
 Release: `git tag v1.2.0 && git push origin v1.2.0` (GitHub builds the arm64 image and publishes it on ghcr.io; the package
 must be **public**). Stations look for a new release every 6 h and at start; the screen then shows **Update to v1.2.0**
