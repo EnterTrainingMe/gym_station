@@ -22,16 +22,12 @@ const MANUAL_SLACK_MS = 20_000;
  */
 export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
   const root = `${dataDir}/sessions`;
-  let picked = null;         // the cameras the person wants watched (null = all); remembered for the next session, whichever phone asks
-  const pickedFile = `${dataDir}/session-cameras.json`;
-  const loaded = readFile(pickedFile, 'utf8').then((t) => { const l = JSON.parse(t); if (Array.isArray(l)) picked = l.map(String); }).catch(() => {});
-  const wanted = () => manager.list().filter((c) => !picked || picked.includes(c.id));
   let eventId = null;        // the competition running: longer session, and what it cuts belongs to that event
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
   const info = () => (s
-    ? { on: true, id: s.id, startedAt: s.startedAt, cameras: [...s.cams.keys()], selected: picked, ...(s.warnings.size && { warnings: [...s.warnings] }) }
-    : { on: false, selected: picked });
+    ? { on: true, id: s.id, startedAt: s.startedAt, cameras: [...s.cams.keys()], ...(s.warnings.size && { warnings: [...s.warnings] }) }
+    : { on: false });
   const announce = () => broadcast({ type: 'session', ...info() });
   const warn = (code, message) => { if (s && !s.warnings.has(code)) { s.warnings.add(code); log('warn', 'session_warning', { code, message }); announce(); } };
 
@@ -86,14 +82,16 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   }
 
   const syncCameras = () => {
-    const ids = new Set(wanted().map((c) => c.id));
-    for (const c of wanted()) if (!s.cams.has(c.id)) addCamera(c);
-    for (const [id, cam] of s.cams) if (!ids.has(id)) { cam.watcher.stop(); s.cams.delete(id); ev({ type: 'camera', cameraId: id, on: false }); }
+    const ids = new Set(manager.list().map((c) => c.id));
+    let changed = false;
+    for (const c of manager.list()) if (!s.cams.has(c.id)) { addCamera(c); changed = true; }
+    for (const [id, cam] of s.cams) if (!ids.has(id)) { cam.watcher.stop(); s.cams.delete(id); ev({ type: 'camera', cameraId: id, on: false }); changed = true; }
+    return changed;
   };
 
   async function tick() {
     if (!s) return;
-    syncCameras();
+    if (syncCameras()) announce(); // a camera added or removed meanwhile: the screen lists them
     let free = await freeBytes();
     // Recording must go on: the oldest archived footage is deleted first, and the session only suffers once none is left.
     if (free < MIN_FREE * 1.5 && (await makeRoom(MIN_FREE * 1.75 - free)) > 0) free = await freeBytes(); // small steps: the footage is the thing to keep
@@ -107,7 +105,6 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   }
 
   async function start({ id = `s-${now().toString(36)}`, startedAt = now(), resumed = false } = {}) {
-    await loaded;
     if (s) return info();
     await mkdir(`${root}/${id}`, { recursive: true });
     s = { id, startedAt, cams: new Map(), warnings: new Set(), manual: [], open: new Map(), restEndsAt: undefined, queue: [], chain: Promise.resolve(), lowDisk: false, noPhoneSince: null };
@@ -138,16 +135,6 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     return info();
   }
 
-  /** Which cameras the session watches (null = all of them). Applies at once to a running session, and is remembered. */
-  async function pick(ids) {
-    await loaded;
-    picked = Array.isArray(ids) ? [...new Set(ids.map(String))] : null;
-    await writeFile(pickedFile, JSON.stringify(picked)).catch((e) => log('warn', 'session_cameras_save_failed', { message: e.message }));
-    log('info', 'session_cameras_picked', { cameras: picked });
-    if (s) { syncCameras(); announce(); }
-    return info();
-  }
-
   /** At boot: a session that was running when the Pi lost power continues if it is fresh. */
   async function resume() {
     try {
@@ -158,7 +145,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   }
 
   return {
-    info, start, stop, resume, pick, activeId: () => s?.id ?? null, watching: (cameraId) => !!s?.cams.has(cameraId),
+    info, start, stop, resume, activeId: () => s?.id ?? null, watching: (cameraId) => !!s?.cams.has(cameraId),
     noteEvent(id) { eventId = id ?? null; },
     noteSetInfo(i) { if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
     noteManual(cameraId, phase, atMs = now()) {

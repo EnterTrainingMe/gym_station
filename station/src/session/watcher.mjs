@@ -13,7 +13,7 @@ const POSE_BACKLOG_FRAMES = 6;  // a slow worker loses frames instead of memory
 const WORKER_RETRIES = 5;
 
 // A file as the source (tests, replaying a recorded session) is read at real speed.
-const inputArgs = (src) => (/^rtsp:/.test(src) ? ['-rtsp_transport', 'tcp', '-i', src] : ['-re', '-i', src]);
+const inputArgs = (src) => (/^rtsp:/.test(src) ? ['-rtsp_transport', 'tcp', '-timeout', '15000000', '-i', src] : ['-re', '-i', src]);
 const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
 /** The picture size ffmpeg will deliver at WIDTH px wide (the real aspect: the pose crop depends on it). */

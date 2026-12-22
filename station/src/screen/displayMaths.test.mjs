@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { correction, locate, wallAt } from '../../../display/live/delayClock.js';
+import { sessionText } from '../../../display/live/sessionText.js';
 import { alignedTime } from '../../../display/playback/align.js';
 
 const T = 1_800_000_000_000;
@@ -45,4 +46,10 @@ test('a delayed view draws the set filmed at the moment it shows, the latest whe
   assert.equal(setAt([a, b], 6000), b);
   assert.equal(setAt([a, b], 16000), null);
   assert.equal(setAt([a], null), null);
+});
+
+test('session badge: each camera says if it is saving', () => {
+  const cameras = [{ id: 'a', name: 'Front', status: 'online' }, { id: 'b', name: 'Side', status: 'offline', error: { code: 'CAMERA_AUTH_FAILED' } }, { id: 'c', name: 'Rack', status: 'offline', error: { code: 'CAMERA_UNREACHABLE' } }];
+  assert.deepEqual(sessionText({ on: true, cameras: ['a', 'b', 'c'] }, cameras), { text: 'Session on  ·  ● Front  ·  ✕ Side: not saving  ·  ○ Rack: off', warn: true });
+  assert.equal(sessionText({ on: true, cameras: ['a', 'c'] }, [cameras[0], cameras[2]]).warn, false);
 });

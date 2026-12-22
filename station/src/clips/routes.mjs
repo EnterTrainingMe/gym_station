@@ -2,6 +2,7 @@ import { stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
 import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
+import { saveChoice } from './selections.mjs';
 
 export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null, uploads = null }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
@@ -22,8 +23,13 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analys
   const over = /^\/clips\/([0-9a-f-]{36})\/overlay$/.exec(u.pathname);
   const measure = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/analyze$/.exec(u.pathname);
   const send = req.method === 'POST' && uploads && /^\/clips\/([0-9a-f-]{36})\/upload$/.exec(u.pathname);
-  if (!m && !del && !jpg && !over && !measure && !send) return false;
+  const chose = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/selection$/.exec(u.pathname);
+  if (!m && !del && !jpg && !over && !measure && !send && !chose) return false;
   if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  if (chose) {
+    try { json(res, 200, { ok: await saveChoice(dataDir, chose[1], await readJson(req)) }); } catch (e) { sendError(res, e); }
+    return true;
+  }
   if (send) {
     try { await uploads.enqueue(send[1], await readJson(req)); json(res, 202, { ok: true }); } catch (e) { sendError(res, e); }
     return true;

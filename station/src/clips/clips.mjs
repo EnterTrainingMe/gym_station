@@ -75,7 +75,9 @@ export async function overlayOf(dataDir, id) {
   const meta = await read(`${dataDir}/clips/${id}.json`), measured = await read(overlayPath(dataDir, id));
   if (!meta.videoStartMs) return measured;
   const at = (ms) => Math.max(0, (ms - meta.videoStartMs) / 1000);
-  return { range: { start: at(meta.startedAt - PRE_S * 1000), end: Math.min(at(meta.endedAt), meta.videoS) }, ...measured, videoStartMs: meta.videoStartMs, ...(meta.fps && { fps: meta.fps }) };
+  const s = meta.suggested; // a set kept whole: the screen loops the part proposed
+  const range = s ? { start: s.startMs / 1000, end: Math.min(s.endMs / 1000, meta.videoS) } : { start: at(meta.startedAt - PRE_S * 1000), end: Math.min(at(meta.endedAt), meta.videoS) };
+  return { range, ...measured, videoStartMs: meta.videoStartMs, ...(meta.fps && { fps: meta.fps }) };
 }
 
 export const MAX_IMPORT_BYTES = 300 * 1024 * 1024;

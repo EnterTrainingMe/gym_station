@@ -97,19 +97,16 @@ test('start is idempotent, listSessions shows it, and a fresh active.json resume
   assert.equal(stale.info().on, false);
 });
 
-test('the picked cameras are the only ones watched, and the pick is remembered for the next session', async () => {
-  const manager = { list: () => [{ id: 'front' }, { id: 'rack' }, { id: 'work' }] };
-  const r = await rig({ manager });
-  await r.sessions.pick(['rack', 'work']);
+test('every camera is watched, also one added or removed while the session runs', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const list = [{ id: 'front' }];
+  const r = await rig({ manager: { list: () => list } });
   await r.sessions.start();
-  assert.deepEqual(r.sessions.info().cameras, ['rack', 'work']);
-  assert.equal(r.sessions.watching('front'), false);
-  await r.sessions.pick(['front']);                       // changed while running: applies at once
-  assert.deepEqual(r.sessions.info().cameras, ['front']);
+  list.push({ id: 'rack' });
+  list.shift();
+  t.mock.timers.tick(30_000);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(r.sessions.info().cameras, ['rack']);
+  assert.equal(r.watchers.get('front').stopped, true);
   await r.sessions.stop();
-  const again = createSessions({ dataDir: r.dataDir, manager, watch: () => ({ stop() {} }) });
-  await again.start();                                    // a new run (another phone, a reboot) reads the file
-  assert.deepEqual(again.info().cameras, ['front']);
-  assert.deepEqual(again.info().selected, ['front']);
-  await again.stop();
 });

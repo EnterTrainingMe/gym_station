@@ -4,6 +4,7 @@ import { renderHealth } from './live/cameraHealth.js';
 import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderEvent } from './event/eventView.js';
+import { sessionText } from './live/sessionText.js';
 import { renderLive } from './live/liveCount.js';
 import { renderSetup } from './onboarding/setupPanel.js';
 import { initControls } from './controls/controlBar.js';
@@ -12,7 +13,7 @@ import { createUpdateControl } from './controls/updateControl.js';
 window.liveStats = liveStats; // for the browser console
 
 let token = '', pair = null, cameras = [], phones = 0, showPair = false, dismissed = false, setupVisible = false;
-let screen = null, link = null, boot = null;
+let screen = null, link = null, boot = null, session = { on: false };
 const recording = new Set();
 
 const cameraName = (id) => cameras.find((c) => c.id === id)?.name ?? id ?? '';
@@ -38,6 +39,7 @@ function render() {
   if (screen) { renderScreen(screen, { token, cameraName, fpsOf: (id) => cameras.find((c) => c.id === id)?.video?.fps, onFreeze: (ms) => send({ type: 'freeze', at: ms }) }); markRecording(recording); }
   pairChip.hidden = setupVisible;
   controls?.refresh();
+  showSession();
   renderHealth(cameras.find((c) => c.id === currentCamera()));
 }
 
@@ -45,6 +47,8 @@ async function loadCameras() {
   try {
     cameras = await (await fetch(`/cameras?token=${encodeURIComponent(token)}`)).json();
     render();
+    const { freePct } = await (await fetch('/ping')).json();
+    document.getElementById('storage').textContent = freePct === undefined ? '' : `Storage: ${freePct} % free`;
   } catch { /* station restarting: next poll */ }
 }
 
@@ -72,15 +76,16 @@ link = connect(token, (m) => {
   else if (m.type === 'live') renderLive(m);
   else if (m.type === 'playback') playback(m);
   else if (m.type === 'overlay') reloadOverlay(m.clipId);
-  else if (m.type === 'session') showSession(m);
+  else if (m.type === 'session') { session = m; showSession(); }
 }, undefined, 'display');
 
 // Always visible while the station watches the camera on its own (keypoints of everything, video of the sets).
-function showSession(m) {
+function showSession() {
   const b = document.getElementById('sessionbadge');
-  b.hidden = !m.on;
-  b.classList.toggle('warn', !!m.warnings?.length);
-  b.textContent = m.warnings?.length ? `● Session on, ${m.warnings.join(', ')}` : '● Session on: watching';
+  b.hidden = !session.on;
+  const { text, warn } = sessionText(session, cameras);
+  b.classList.toggle('warn', warn);
+  b.textContent = text;
 }
 
 // Nobody reads this page's console: what goes wrong, and how the videos are doing, goes to the station (log + /diagnostics).
