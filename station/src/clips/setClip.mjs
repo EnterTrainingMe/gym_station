@@ -22,7 +22,11 @@ export async function findSet(file, reps, { signal = AbortSignal.timeout(TIMEOUT
     worker: (w, h) => { aspect = w / h; return spawn('nice', ['-n', '10', PYTHON, POSE_SCRIPT, '--width', `${w}`, '--height', `${h}`, '--out', '-', '--model', process.env.POSE_MODEL ?? 'lightning', '--threads', '3'],
       { env: { ...process.env, MOVENET_DIR: process.env.MOVENET_DIR ?? '/app/ml/models' }, signal }); } });
   const frames = pose.out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((f) => f.p);
-  const input = { type: 'range', aspect, durationMs: Math.round(pose.lastMs), ...(reps && { reps }), frames };
+  return findInTrack({ type: 'range', aspect, durationMs: Math.round(pose.lastMs), ...(reps && { reps }), frames }, { signal });
+}
+
+/** The same from keypoints already there: [input] = the engine's `range` message. Same answer, in the time of [input]. */
+export async function findInTrack(input, { signal = AbortSignal.timeout(TIMEOUT_MS) } = {}) {
   const range = await new Promise((ok, fail) => {
     const engine = spawn(ENGINE, [], { stdio: ['pipe', 'pipe', 'ignore'], signal });
     let out = '';
@@ -39,39 +43,68 @@ export async function findSet(file, reps, { signal = AbortSignal.timeout(TIMEOUT
  * The phone says a set is done: the clip of that set, without anyone pressing Record. The footage since the set began is cut,
  * the reps are looked for, and only that part is kept (the whole stretch when nothing is found, to trim by hand).
  * With `keep` the athlete selects by hand: nothing is cut away, the set found is only proposed (startMs/endMs).
+ * The phone does not know which camera sees the athlete: with a session on, the one where the reps are in its keypoints is taken ([tracks]).
  * Which set it is (`set`: {key, label, reps, found}) stays with the clip, so it can be linked long after the set.
  * Sends {type:'setClip', cameraId, key, clipId, reps (found), startMs?, endMs?} or {type:'setClip', cameraId, key, code}.
  */
-export function createSetClips({ dataDir, manager, broadcast, onClip = () => {}, onCut = () => {}, cut = cutFrom(manager), find = findSet, drop = deleteClip, startOf = videoStartOf, describe = describeClip, sample = saveSample, now = Date.now }) {
+export function createSetClips({ dataDir, manager, broadcast, onClip = () => {}, onCut = () => {}, tracks = () => [], cut = cutFrom(manager), find = findSet, findIn = findInTrack, drop = deleteClip, startOf = videoStartOf, describe = describeClip, sample = saveSample, now = Date.now }) {
   let chain = Promise.resolve(); // one search at a time: the Pi has one set of hands
 
-  function run({ cameraId, key, label, sinceMs, reps, keep }, toMs) {
+  /** The camera whose keypoints hold the set, and where: {cameraId, miss, found} (times from [fromMs]). Null = seen by none. */
+  async function seenBy(asked, fromMs, toMs, reps) {
+    let best = null;
+    for (const { cameraId, aspect, frames } of tracks(fromMs, toMs)) {
+      const input = { type: 'range', aspect, durationMs: toMs - fromMs, ...(reps && { reps }), frames: frames.map((f) => ({ ...f, t: f.t - fromMs })) };
+      const found = await findIn(input).catch((e) => { log('warn', 'set_search_failed', { cameraId, message: e.message }); return null; });
+      if (found?.startMs === undefined) continue;
+      const miss = reps ? Math.abs(found.reps - reps) : -found.reps;
+      if (!best || miss < best.miss || (miss === best.miss && cameraId === asked)) best = { cameraId, miss, found };
+    }
+    return best;
+  }
+
+  const shifted = (found, ms) => ({ ...found, startMs: Math.max(0, found.startMs + ms), endMs: found.endMs + ms, input: { ...found.input, durationMs: found.input.durationMs + ms, frames: found.input.frames.map((f) => ({ ...f, t: f.t + ms })) } });
+
+  function run({ cameraId: asked, key, label, sinceMs, reps, keep }, toMs) {
     const askedS = sinceMs / 1000 || MAX_S;
     const fromMs = toMs - Math.min(MAX_S, keep ? Math.max(KEEP_MIN_S, askedS + LEAD_S) : Math.max(MIN_S, askedS)) * 1000;
-    const release = manager.ring?.(cameraId)?.hold(fromMs - 10_000) ?? (() => {});
     const set = { key, ...(label && { label }), ...(reps && { reps }) };
-    onCut(cameraId, fromMs, toMs); // the session must not cut the same moment again
+    let cameraId = asked, release = () => {}, seen = null;
     // Cut at once, whatever the searches still waiting: the footage does not stay in the ring for long.
-    const cutting = cut(dataDir, cameraId, fromMs, toMs, { auto: true, set });
+    const cutting = (async () => {
+      seen = await seenBy(asked, fromMs, toMs, reps);
+      cameraId = seen?.cameraId ?? asked;
+      release = manager.ring?.(cameraId)?.hold(fromMs - 10_000) ?? release;
+      onCut(cameraId, fromMs, toMs); // the session must not cut the same moment again
+      const id = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, set });
+      if (keep) broadcast({ type: 'autoClip', cameraId, clipId: id }); // it can be watched now, the search goes on
+      return id;
+    })();
     cutting.catch(() => {}); // answered in its turn, below
     return async () => {
       try {
         const whole = await cutting;
         let found = null;
-        try { found = await find(clipPath(dataDir, whole), reps); } catch (e) { log('warn', 'set_search_failed', { cameraId, message: e.message }); }
+        if (seen) found = shifted(seen.found, fromMs - await startOf(dataDir, whole));
+        if (!found || (reps && seen.miss > 0)) { // the session's keypoints miss frames when the Pi is busy: the video is read
+          try {
+            const read = await find(clipPath(dataDir, whole), reps);
+            if (!found || (read?.startMs !== undefined && Math.abs(read.reps - reps) <= seen.miss)) found = read;
+          } catch (e) { log('warn', 'set_search_failed', { cameraId, message: e.message }); }
+        }
         let clipId = whole, range;
-        const hit = found?.startMs !== undefined, seen = { ...set, found: found?.reps ?? 0 };
+        const hit = found?.startMs !== undefined, told = { ...set, found: found?.reps ?? 0 };
         if (keep) {
           if (hit) range = { startMs: Math.max(0, found.startMs - PAD_MS), endMs: found.endMs + PAD_MS };
-          await describe(dataDir, whole, { set: seen, ...(range && { suggested: range }) });
+          await describe(dataDir, whole, { set: told, ...(range && { suggested: range }) });
           if (found?.input) await sample(dataDir, whole, { ...found.input, suggested: range ?? null, found: found.reps ?? 0 }).catch((e) => log('warn', 'set_sample_failed', { message: e.message }));
         } else if (hit) {
           const zero = await startOf(dataDir, whole);
-          clipId = await cut(dataDir, cameraId, zero + found.startMs - PAD_MS, Math.min(toMs, zero + found.endMs + PAD_MS), { auto: true, set: seen });
+          clipId = await cut(dataDir, cameraId, zero + found.startMs - PAD_MS, Math.min(toMs, zero + found.endMs + PAD_MS), { auto: true, set: told });
           await drop(dataDir, whole);
-        } else await describe(dataDir, whole, { set: seen });
-        log('info', 'set_clip', { cameraId, asked: reps, found: seen.found, tookMs: now() - toMs });
-        broadcast({ type: 'setClip', cameraId, key, clipId, reps: seen.found, ...range });
+        } else await describe(dataDir, whole, { set: told });
+        log('info', 'set_clip', { cameraId, ...(cameraId !== asked && { askedCamera: asked }), asked: reps, found: told.found, tookMs: now() - toMs });
+        broadcast({ type: 'setClip', cameraId, key, clipId, reps: told.found, ...range });
         if (!keep) onClip(clipId); // a whole stretch is too long to measure here: the phone measures what is selected
       } catch (e) {
         const code = e.code && typeof e.code === 'string' ? e.code : 'UNKNOWN';

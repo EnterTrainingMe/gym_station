@@ -1,2 +1,3 @@
 synced from 8124f083 (+ uncommitted changes)
 + pose/set_range_detector.dart, station/station_engine.dart copied alone on 2026-12-23 (set finder that knows when the set was marked done)
++ pose/set_range_detector.dart again on 2026-12-23 (athlete in view for a part of the recording only)

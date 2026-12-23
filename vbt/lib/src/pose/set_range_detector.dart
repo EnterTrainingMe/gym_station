@@ -66,7 +66,8 @@ abstract final class SetRangeDetector {
   /// [aspectRatio] = video width / height (frames are normalized to it, so x
   /// and y must be put back on one scale before measuring torso lengths).
   /// [durationMs] clamps the padded range; when given, a track covering less
-  /// than 60 % of it is rejected.
+  /// than 60 % of it is rejected (not with [doneAtMs]: in a gym the athlete walks
+  /// into view for the set, and out of it).
   /// [doneAtMs] = when the set was marked done, for a recording that also holds
   /// other movement (the set before, loading plates, walking): the set is then
   /// looked for shortly before it, see [_costBeforeDone].
@@ -80,7 +81,8 @@ abstract final class SetRangeDetector {
     if (frames.length < 4 || aspectRatio <= 0) return null;
     final sorted = [...frames]..sort((a, b) => a.tMs.compareTo(b.tMs));
     final span = sorted.last.tMs - sorted.first.tMs;
-    if (durationMs != null &&
+    if (doneAtMs == null &&
+        durationMs != null &&
         durationMs > 0 &&
         span < _minCoverage * durationMs) {
       return null;

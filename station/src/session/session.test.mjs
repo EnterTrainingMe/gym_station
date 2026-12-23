@@ -97,6 +97,31 @@ test('start is idempotent, listSessions shows it, and a fresh active.json resume
   assert.equal(stale.info().on, false);
 });
 
+test('a full card: the session does not start and says why, until there is room', async () => {
+  const GB = 1024 ** 3;
+  let free = 0.9 * GB;
+  const r = await rig({ free: async () => free });
+  assert.deepEqual(await r.sessions.start(), { on: false, reason: 'DISK_LOW' });
+  assert.deepEqual(r.sent.at(-1), { type: 'session', on: false, reason: 'DISK_LOW' });
+  assert.equal(r.watchers.size, 0);
+  assert.equal(r.sessions.info().reason, 'DISK_LOW'); // a phone that connects later learns it too
+
+  free = 1.5 * GB; // runs, without the automatic clips: said from the start
+  assert.deepEqual((await r.sessions.start()).warnings, ['DISK_LOW']);
+  await r.sessions.stop();
+  assert.deepEqual(r.sessions.info(), { on: false });
+});
+
+test('a full card: the archive makes room first', async () => {
+  const GB = 1024 ** 3;
+  let free = 0.9 * GB;
+  const r = await rig({ free: async () => free, makeRoom: async (bytes) => { free += bytes; return bytes; } });
+  const info = await r.sessions.start();
+  assert.equal(info.on, true);
+  assert.equal(info.warnings, undefined);
+  await r.sessions.stop();
+});
+
 test('every camera is watched, also one added or removed while the session runs', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const list = [{ id: 'front' }];

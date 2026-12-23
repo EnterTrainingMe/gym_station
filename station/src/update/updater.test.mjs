@@ -9,13 +9,15 @@ import { tmpdir } from 'node:os';
 const script = new URL('../../../update/update.sh', import.meta.url).pathname;
 const inRepo = existsSync(script);
 
-async function run(request, pingVersion, { local = false, before = null } = {}) {
+async function run(request, pingVersion, { local = false, before = null, images = {} } = {}) {
   const dir = await mkdtemp(`${tmpdir()}/sh-`);
   for (const d of ['update', 'data', 'bin']) await mkdir(`${dir}/${d}`);
   await copyFile(script, `${dir}/update/update.sh`);
   await writeFile(`${dir}/data/update-request`, request);
   // `local`: the registry is unreachable (pull fails) but the image of that release is still on the Pi
-  await writeFile(`${dir}/bin/docker`, `#!/bin/sh\necho "$*" >> "${dir}/docker.log"\n${local ? 'case "$1" in pull) exit 1;; esac' : ''}\n`);
+  await writeFile(`${dir}/bin/docker`, `#!/bin/sh\necho "$*" >> "${dir}/docker.log"\n${local ? 'case "$1" in pull) exit 1;; esac' : ''}\n`
+    + `case "$1" in images) printf '${Object.entries(images).map(([tag, id]) => `ghcr.io/entertrainingme/gym-station:${tag} ${id}\\n`).join('')}';; esac\n`
+    + `if [ "$1 $2" = "image inspect" ]; then for a in "$@"; do case "$a" in ${Object.entries(images).map(([tag, id]) => `*:${tag}) echo ${id};;`).join(' ')} esac; done; fi\n`);
   // `before`: what the station answers on the first ping only (the release running before the update)
   await writeFile(`${dir}/bin/curl`, `#!/bin/sh\nif [ -n "${before ?? ''}" ] && [ ! -f "${dir}/pinged" ]; then touch "${dir}/pinged"; echo '{"name":"gym-station","version":"${before}"}'; exit 0; fi\necho '{"name":"gym-station","version":"${pingVersion}"}'\n`);
   for (const f of ['bin/docker', 'bin/curl', 'update/update.sh']) await chmod(`${dir}/${f}`, 0o755);
@@ -37,6 +39,15 @@ test('rolls back a release that does not come up', { skip: !inRepo }, async () =
   assert.equal(r.status, 1);
   assert.equal(r.state, 'failed');
   assert.match(r.docker, /tag \S+:previous \S+:current\ncompose up/);
+});
+
+test('old releases leave the card: the running one, the one before and the one asked for stay', { skip: !inRepo }, async () => {
+  const image = 'ghcr.io/entertrainingme/gym-station';
+  const r = await run('v1.3.0', 'v1.3.0', { images: { current: 'c', 'v1.2.0': 'c', previous: 'b', 'v1.1.0': 'b', 'v1.0.0': 'a', latest: 'z', 'v1.3.0': 'd' } });
+  assert.equal(r.state, 'ok');
+  const removed = [...new Set([...r.docker.matchAll(/^rmi (\S+)$/gm)].map((m) => m[1]))];
+  assert.deepEqual(removed, [`${image}:v1.0.0`, `${image}:latest`]);
+  assert.ok(r.docker.indexOf('rmi') < r.docker.indexOf('pull'), 'room is made before the download');
 });
 
 test('refuses anything that is not a release number', { skip: !inRepo }, async () => {

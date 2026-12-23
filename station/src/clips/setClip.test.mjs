@@ -48,7 +48,7 @@ test('kept for a hand selection: nothing is cut away, the set is proposed and sa
   assert.deepEqual(s.measured, []);
   assert.deepEqual(s.described, [['clip1', { set: { key: 'k', label: 'Squat · 1/3', reps: 5, found: 5 }, suggested: range }]]);
   assert.deepEqual(samples, [['clip1', { frames: [], suggested: range, found: 5 }]]);
-  assert.deepEqual(s.sent, [{ type: 'setClip', cameraId: 'a', key: 'k', clipId: 'clip1', reps: 5, ...range }]);
+  assert.deepEqual(s.sent, [{ type: 'autoClip', cameraId: 'a', clipId: 'clip1' }, { type: 'setClip', cameraId: 'a', key: 'k', clipId: 'clip1', reps: 5, ...range }]);
 });
 
 test('sets done while a search runs are cut at once: the ring forgets', async () => {
@@ -56,8 +56,29 @@ test('sets done while a search runs are cut at once: the ring forgets', async ()
   const s = make(() => new Promise((ok) => { finish = () => ok(null); }));
   s.run({ cameraId: 'a', key: 'k', sinceMs: 30_000, keep: true });
   const second = s.run({ cameraId: 'a', key: 'l', sinceMs: 30_000, keep: true });
+  await new Promise((r) => setTimeout(r));
   assert.equal(s.cuts.length, 2);
   for (let i = 0; i < 2; i++) { await new Promise((r) => setTimeout(r)); finish(); }
   await second;
-  assert.deepEqual(s.sent.map((m) => m.key), ['k', 'l']);
+  assert.deepEqual(s.sent.filter((m) => m.type === 'setClip').map((m) => m.key), ['k', 'l']);
+});
+
+test('the phone points at the wrong camera: the one that saw the reps is cut, the video is not read again', async () => {
+  let read = 0;
+  const s = make(async () => { read++; return null; }, undefined, {
+    tracks: (from) => ['a', 'b'].map((cameraId) => ({ cameraId, aspect: 1.8, frames: [{ t: from + 30_000, p: [] }] })),
+    findIn: async (input) => (s.asks++ ? { startMs: 40_000, endMs: 52_000, reps: 5, input } : { input }), sample: async () => {} });
+  s.asks = 0;
+  await s.run({ cameraId: 'a', key: 'k', sinceMs: 5_000, reps: 5, keep: true });
+  // The video starts 2 s before the stretch asked for.
+  assert.deepEqual(s.sent.at(-1), { type: 'setClip', cameraId: 'b', key: 'k', clipId: 'clip1', reps: 5, startMs: 40_000, endMs: 56_000 });
+  assert.equal(read, 0);
+});
+
+test('reps missing in the keypoints: the video of that camera is read, the better answer wins', async () => {
+  const s = make(async () => ({ startMs: 41_000, endMs: 55_000, reps: 5, input: { frames: [] } }), undefined, {
+    tracks: () => [{ cameraId: 'b', aspect: 1.8, frames: [] }],
+    findIn: async (input) => ({ startMs: 40_000, endMs: 50_000, reps: 4, input }), sample: async () => {} });
+  await s.run({ cameraId: 'a', key: 'k', sinceMs: 5_000, reps: 5, keep: true });
+  assert.deepEqual(s.sent.at(-1), { type: 'setClip', cameraId: 'b', key: 'k', clipId: 'clip1', reps: 5, startMs: 39_000, endMs: 57_000 });
 });

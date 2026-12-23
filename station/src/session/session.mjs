@@ -14,20 +14,25 @@ const NO_PHONE_MS = 15 * 60e3;                                       // nobody c
 const RESUME_MS = 10 * 60e3;                                         // a Pi that rebooted resumes a session this fresh
 const TICK_MS = 30_000;
 const MANUAL_SLACK_MS = 20_000;
+const TRACK_MS = 180_000, TRACK_STEP_MS = 180;                       // keypoints kept in memory, as long as the ring's footage, 5 per second
+
+const inGb = (bytes) => Math.round(bytes / GB * 10) / 10;
+const freeBytesOf = async (dir) => { const f = await statfs(dir).catch(() => null); return f ? f.bavail * f.bsize : Infinity; };
 
 /**
  * The session = "the station watches the camera(s) for me": keypoints of the WHOLE session (piped to the pose worker) and
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, free: freeBytes = () => freeBytesOf(dataDir), now = Date.now }) {
   const root = `${dataDir}/sessions`;
+  let stoppedWhy = null;     // why the last session stopped (or could not start) without the user asking
   let eventId = null;        // the competition running: longer session, and what it cuts belongs to that event
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
   const info = () => (s
     ? { on: true, id: s.id, startedAt: s.startedAt, cameras: [...s.cams.keys()], ...(s.warnings.size && { warnings: [...s.warnings] }) }
-    : { on: false });
+    : { on: false, ...(stoppedWhy && { reason: stoppedWhy }) });
   const announce = () => broadcast({ type: 'session', ...info() });
   const warn = (code, message) => { if (s && !s.warnings.has(code)) { s.warnings.add(code); log('warn', 'session_warning', { code, message }); announce(); } };
 
@@ -39,7 +44,16 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   };
   const writeActive = () => writeFile(`${root}/active.json`, JSON.stringify({ id: s.id, startedAt: s.startedAt, lastBeat: now() })).catch(() => {});
 
-  const freeBytes = async () => { const f = await statfs(dataDir).catch(() => null); return f ? f.bavail * f.bsize : Infinity; };
+  /** Free space, once the oldest archived footage has made room: recording must go on, it only suffers when none is left. */
+  async function freeAfterRoom() {
+    const free = await freeBytes();
+    if (free >= MIN_FREE * 1.5 || (await makeRoom(MIN_FREE * 1.75 - free)) <= 0) return free; // small steps: the footage is the thing to keep
+    return freeBytes();
+  }
+  const noteDisk = (free) => {
+    if (free < MIN_FREE && !s.lowDisk) { s.lowDisk = true; warn('DISK_LOW', `${inGb(free)} GB free`); }
+    if (free >= MIN_FREE * 1.5) s.lowDisk = false;
+  };
 
   function enqueueCut(cameraId, iv) {
     const sess = s;
@@ -65,10 +79,16 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   }
 
   function addCamera(c) {
-    const tracker = new ActivityTracker();
+    const tracker = new ActivityTracker(), track = { aspect: 0, frames: [] };
     const watcher = watch({
       cameraId: c.id, source: source(c.id), poseDir: `${root}/${s.id}/${c.id}`,
-      onKeypoints: (frame, aspect) => onKeypoints(c.id, frame, aspect),
+      onKeypoints: (frame, aspect) => {
+        onKeypoints(c.id, frame, aspect);
+        if (!frame.p || frame.t - (track.frames.at(-1)?.t ?? 0) < TRACK_STEP_MS) return;
+        track.aspect = aspect;
+        track.frames.push(frame);
+        while (track.frames[0].t < frame.t - TRACK_MS) track.frames.shift();
+      },
       isActive: () => tracker.active,
       onError: (code, message) => warn(code, message),
       onSecond: ({ t, e }) => {
@@ -77,7 +97,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
         for (const iv of tracker.push(t, e, hintScale(s.restEndsAt, t * 1000))) enqueueCut(c.id, iv);
       },
     });
-    s.cams.set(c.id, { tracker, watcher });
+    s.cams.set(c.id, { tracker, watcher, track });
     ev({ type: 'camera', cameraId: c.id, on: true });
   }
 
@@ -92,11 +112,9 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   async function tick() {
     if (!s) return;
     if (syncCameras()) announce(); // a camera added or removed meanwhile: the screen lists them
-    let free = await freeBytes();
-    // Recording must go on: the oldest archived footage is deleted first, and the session only suffers once none is left.
-    if (free < MIN_FREE * 1.5 && (await makeRoom(MIN_FREE * 1.75 - free)) > 0) free = await freeBytes(); // small steps: the footage is the thing to keep
-    if (free < MIN_FREE && !s.lowDisk) { s.lowDisk = true; warn('DISK_LOW', `${Math.round(free / GB * 10) / 10} GB free`); }
-    if (free >= MIN_FREE * 1.5) s.lowDisk = false;
+    const free = await freeAfterRoom();
+    if (!s) return; // switched off meanwhile
+    noteDisk(free);
     if (free < MIN_FREE / 2) return void stop('DISK_LOW');
     if (now() - s.startedAt > (eventId ? EVENT_MAX_MS : MAX_MS)) return void stop('MAX_DURATION');
     if (phones() === 0) { s.noPhoneSince ??= now(); if (now() - s.noPhoneSince > NO_PHONE_MS) return void stop('NO_PHONE'); } else s.noPhoneSince = null;
@@ -106,6 +124,14 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
 
   async function start({ id = `s-${now().toString(36)}`, startedAt = now(), resumed = false } = {}) {
     if (s) return info();
+    const free = await freeAfterRoom();
+    if (free < MIN_FREE / 2) { // said now, not 30 s later when nobody looks at the switch any more
+      log('warn', 'session_refused', { why: 'DISK_LOW', freeGb: inGb(free) });
+      stoppedWhy = 'DISK_LOW';
+      announce();
+      return info();
+    }
+    stoppedWhy = null;
     await mkdir(`${root}/${id}`, { recursive: true });
     s = { id, startedAt, cams: new Map(), warnings: new Set(), manual: [], open: new Map(), restEndsAt: undefined, queue: [], chain: Promise.resolve(), lowDisk: false, noPhoneSince: null };
     await writeFile(`${root}/${id}/meta.json`, JSON.stringify({ id, startedAt })).catch(() => {});
@@ -114,7 +140,8 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     s.timer = setInterval(() => tick().catch((e) => log('warn', 'session_tick_failed', { message: e.message })), TICK_MS);
     s.timer.unref();
     await writeActive();
-    log('info', 'session_started', { id, resumed, cameras: [...s.cams.keys()] });
+    log('info', 'session_started', { id, resumed, cameras: [...s.cams.keys()], freeGb: inGb(free) });
+    noteDisk(free);
     announce();
     return info();
   }
@@ -130,8 +157,9 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     await writeFile(`${root}/${sess.id}/meta.json`, JSON.stringify({ id: sess.id, startedAt: sess.startedAt, endedAt: now(), why })).catch(() => {});
     await rm(`${root}/active.json`, { force: true });
     s = null;
-    log('info', 'session_stopped', { id: sess.id, why });
-    broadcast({ type: 'session', on: false, ...(why !== 'user' && { reason: why }) });
+    stoppedWhy = why === 'user' ? null : why; // kept: the phone may be asleep now
+    log(why === 'user' ? 'info' : 'warn', 'session_stopped', { id: sess.id, why, freeGb: inGb(await freeBytes()) });
+    announce();
     return info();
   }
 
@@ -146,6 +174,8 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
 
   return {
     info, start, stop, resume, activeId: () => s?.id ?? null, watching: (cameraId) => !!s?.cams.has(cameraId),
+    /** What each camera saw of people between two moments: [{cameraId, aspect, frames: [{t, p}]}]. */
+    tracks: (fromMs, toMs) => [...(s?.cams ?? [])].map(([cameraId, { track }]) => ({ cameraId, aspect: track.aspect, frames: track.frames.filter((f) => f.t >= fromMs && f.t <= toMs) })).filter((t) => t.frames.length),
     noteEvent(id) { eventId = id ?? null; },
     noteSetInfo(i) { if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
     noteManual(cameraId, phase, atMs = now()) {

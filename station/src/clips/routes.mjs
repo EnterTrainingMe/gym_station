@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
 import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
 import { saveChoice } from './selections.mjs';
+import { log } from '../logging/log.mjs';
 
 export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null, uploads = null }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
@@ -54,7 +55,11 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analys
     body ? json(res, 200, body) : gone();
     return true;
   }
-  if (del && req.method === 'DELETE') return json(res, 200, { ok: true, existed: await deleteClip(dataDir, del[1]) }), true;
+  if (del && req.method === 'DELETE') {
+    const existed = await deleteClip(dataDir, del[1]);
+    log('info', 'clip_deleted', { clipId: del[1], existed }); // a recording that is not there any more: asked by a phone
+    return json(res, 200, { ok: true, existed }), true;
+  }
   if (jpg) {
     try {
       const file = await thumbnail(dataDir, jpg[1]);

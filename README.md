@@ -53,7 +53,7 @@ restarts and goes back to the previous version if it does not answer. Refused wh
 Once per Pi: `sudo ./update/install.sh`.
 
 ### Going back after a bad release
-Every release stays in ghcr.io (tags are never deleted) and every release the Pi has run stays on its disk. Three ways, all through the same updater (health check + automatic return if the old one does not answer either):
+Every release stays in ghcr.io (tags are never deleted) and the Pi keeps the release before the current one on its disk (older ones are removed at each update, about 1 GB each, and downloaded again when asked for). Three ways, all through the same updater (health check + automatic return if the old one does not answer either):
 - **Phone:** remote panel -> "Other versions" -> "Switch to vX.Y.Z" (the station lists its 10 newest releases).
 - **Pi shell, even when the station is broken:** `sudo ./update/rollback.sh` (the release before the last update, recorded in `data/previous-version`) or `sudo ./update/rollback.sh v1.2.0`.
 - A release that does not even start is already undone by the updater itself.

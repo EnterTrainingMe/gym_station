@@ -70,7 +70,7 @@ const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broad
 const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
 archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
 // A set marked done in the app: its clip is found by the reps, no Record button.
-const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip,
+const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip, tracks: sessions.tracks,
   onCut: (cameraId, from, to) => { sessions.noteManual(cameraId, 'start', from); sessions.noteManual(cameraId, 'stop', to); } });
 const handler = makeHandler(DATA, manager, {
   onSetDone: setClips,
