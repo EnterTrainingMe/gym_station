@@ -46,6 +46,9 @@ abstract final class SetRangeDetector {
   /// regularity filter absorb the noise.
   static const _minVisibility = 0.25;
   static const _minSwingTorso = 0.3;
+
+  /// Lower when the end is known: small reps count, the ranking does the rest.
+  static const _minSwingBeforeDone = 0.15;
   static const _minRepMs = 800;
   static const _maxRepMs = 8000;
   static const _maxGapMs = 6000;
@@ -64,11 +67,15 @@ abstract final class SetRangeDetector {
   /// and y must be put back on one scale before measuring torso lengths).
   /// [durationMs] clamps the padded range; when given, a track covering less
   /// than 60 % of it is rejected.
+  /// [doneAtMs] = when the set was marked done, for a recording that also holds
+  /// other movement (the set before, loading plates, walking): the set is then
+  /// looked for shortly before it, see [_costBeforeDone].
   static SetRange? detect(
     List<PoseFrame> frames, {
     required double aspectRatio,
     int? durationMs,
     int? expectedReps,
+    int? doneAtMs,
   }) {
     if (frames.length < 4 || aspectRatio <= 0) return null;
     final sorted = [...frames]..sort((a, b) => a.tMs.compareTo(b.tMs));
@@ -84,7 +91,18 @@ abstract final class SetRangeDetector {
     if (torso == null) return null;
 
     final minReps = math.max(1, math.min(_minReps, expectedReps ?? _minReps));
+    final hipX = [
+      for (final p in _gridMidpoints(
+        sorted,
+        buckets,
+        PoseLandmarkIndex.leftHip,
+        PoseLandmarkIndex.rightHip,
+        aspectRatio,
+      ))
+        p?.x,
+    ];
     _Candidate? best;
+    var bestCost = double.infinity;
     for (final (name, left, right) in _joints) {
       final points = _gridMidpoints(sorted, buckets, left, right, aspectRatio);
       for (final vertical in [true, false]) {
@@ -94,12 +112,32 @@ abstract final class SetRangeDetector {
         ];
         if (raw.where((v) => !v.isNaN).length < 4) continue;
         final signal = PoseSignal.smooth(raw);
-        final delta = _minSwingTorso * torso;
-        for (final reps in _regularChains(
-          signal,
-          PoseSignal.turningPoints(signal, delta),
-          delta,
-        )) {
+        final delta =
+            (doneAtMs == null ? _minSwingTorso : _minSwingBeforeDone) * torso;
+        final turns = PoseSignal.turningPoints(signal, delta);
+        if (doneAtMs != null) {
+          for (final reps in _windows(signal, turns, delta, expectedReps)) {
+            if (reps.length < minReps) continue;
+            final cost = _costBeforeDone(
+              reps,
+              vertical: vertical,
+              torso: torso,
+              hipX: hipX,
+              doneAtMs: doneAtMs,
+              expected: expectedReps,
+            );
+            if (cost < bestCost) {
+              bestCost = cost;
+              best = _Candidate(
+                '$name.${vertical ? 'y' : 'x'}',
+                reps,
+                vertical,
+              );
+            }
+          }
+          continue;
+        }
+        for (final reps in _regularChains(signal, turns, delta)) {
           // Too short to be a set: it must not hide one that is long enough.
           if (reps.length < minReps) continue;
           final candidate = _Candidate(
@@ -124,6 +162,85 @@ abstract final class SetRangeDetector {
       reps: best.reps.length,
       trackedSignal: best.signal,
     );
+  }
+
+  /// Every run of consecutive reps that could be the set. A set often touches
+  /// other movement (unracking, plates), so parts of a run count too, and reps
+  /// are read from the top as well as from the bottom.
+  static Iterable<List<_Rep>> _windows(
+    List<double> s,
+    List<int> turns,
+    double delta,
+    int? expected,
+  ) sync* {
+    for (final parity in [0, 1]) {
+      final runs = <List<_Rep>>[];
+      for (var i = parity; i + 2 < turns.length; i += 2) {
+        final start = _departure(s, turns[i], turns[i + 1], 0.1 * delta);
+        final ms = (turns[i + 2] - start) * gridMs;
+        if (ms < _minRepMs || ms > _maxRepMs) continue;
+        final rep = _Rep(
+          start,
+          turns[i + 2],
+          (s[turns[i + 1]] - s[turns[i]]).abs(),
+        );
+        if (runs.isEmpty ||
+            (start - runs.last.last.endIndex) * gridMs > _maxGapMs) {
+          runs.add([]);
+        }
+        runs.last.add(rep);
+      }
+      for (final run in runs) {
+        if (expected == null) {
+          yield run;
+          continue;
+        }
+        for (var from = 0; from < run.length; from++) {
+          final last = math.min(run.length, from + expected + 1);
+          for (var to = from + 1; to <= last; to++) {
+            yield run.sublist(from, to);
+          }
+        }
+      }
+    }
+  }
+
+  /// How unlike the set these reps are, lower = better. "Done" is usually tapped
+  /// as soon as the set is over, sometimes later: 20 s of distance weigh like
+  /// missing a quarter of the reps. The weights sit on a plateau of `gym_station/ml/eval_range.py`.
+  static double _costBeforeDone(
+    List<_Rep> reps, {
+    required bool vertical,
+    required double torso,
+    required List<double?> hipX,
+    required int doneAtMs,
+    required int? expected,
+  }) {
+    double spread(Iterable<double> values) {
+      final v = values.toList();
+      final mid = _median(v);
+      return v.fold(0.0, (sum, x) => sum + (x - mid).abs()) / v.length / mid;
+    }
+
+    final count = expected == null
+        ? 1 / reps.length
+        : (reps.length - expected).abs() / expected;
+    final late = math.max(0, doneAtMs - reps.last.endIndex * gridMs) / 60000;
+    final swing = _median([for (final r in reps) r.amplitude]) / torso;
+    // Somebody walking swings too, but does not stay in place.
+    final hips = hipX
+        .sublist(reps.first.startIndex, reps.last.endIndex + 1)
+        .nonNulls;
+    final travel = hips.isEmpty
+        ? 0.0
+        : (hips.reduce(math.max) - hips.reduce(math.min)) / torso;
+    return 4 * count +
+        3 * late +
+        spread(reps.map((r) => r.amplitude)) +
+        spread(reps.map((r) => (r.endIndex - r.startIndex).toDouble())) +
+        (vertical ? 0 : 1.2) +
+        math.max(0, travel - 0.5) -
+        0.7 * math.min(swing, 2);
   }
 
   /// One rep = turning points i → i+2. Keeps reps of plausible duration whose

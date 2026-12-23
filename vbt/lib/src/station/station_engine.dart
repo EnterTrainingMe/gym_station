@@ -76,14 +76,17 @@ class StationEngine {
   }
 
   static Map<String, Object?> _range(Map<String, dynamic> msg) {
+    final durationMs = (msg['durationMs'] as num).toInt();
     final range = SetRangeDetector.detect(
       [
         for (final f in msg['frames'] as List)
           PoseFrame.fromJson(f as Map<String, dynamic>),
       ],
       aspectRatio: (msg['aspect'] as num).toDouble(),
-      durationMs: (msg['durationMs'] as num).toInt(),
+      durationMs: durationMs,
       expectedReps: (msg['reps'] as num?)?.toInt(),
+      // The station's recording stops when the set is marked done.
+      doneAtMs: durationMs,
     );
     return {
       'type': 'range',

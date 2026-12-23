@@ -7,7 +7,7 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 |---|---|---|
 | phone → station | `{type:"startSet", cameraId}` | station timestamps the start; all clients get `recording on` |
 | phone → station | `{type:"startSet", cameraId, lift}` | the same during an event: `lift` = whose attempt it is, kept with the clip (see [Event](#event)) |
-| phone → station | `{type:"setDone", cameraId, key, sinceMs, reps?, keep?}` | a set was marked done in the app, `sinceMs` = how long ago it may have begun. No Record needed: see [Set clips](#set-clips-no-record-button). Ignored while that camera records by hand, and during an event |
+| phone → station | `{type:"setDone", cameraId, key, label?, sinceMs, reps?, keep?}` | a set was marked done in the app, `sinceMs` = how long ago it may have begun. No Record needed: see [Set clips](#set-clips-no-record-button). Ignored while that camera records by hand, and during an event |
 | station → all | `{type:"setClip", cameraId, key, clipId, reps, startMs?, endMs?}` or `{…, key, code}` | the answer: the clip of that set and the reps found in it (`0` = not found, the clip is the whole stretch) |
 | phone → station | `{type:"cancelSet", cameraId}` | the recording was started by mistake: stops it, no clip |
 | phone → station | `{type:"stopSet", cameraId}` | station cuts clip (start - 2 s pre-roll .. now) on whole buffer segments, so it holds a little more; `clipFailed NO_FOOTAGE` when no recording was in progress (the station restarted) |
@@ -111,7 +111,7 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 | `GET /cameras/:id/snapshot` | token | one JPEG of the live picture (via go2rtc, no extra Tapo session; ~1-2 s, waits for a keyframe): the phone's preview polls it |
 | `POST /clips/:id/selection` | token | `{startMs, endMs}`: what the athlete selected, see "Set clips"; `{ok}` (`false` = no proposal for that clip) |
 | `DELETE /clips/:id` | token | removes the clip and its metadata: `{ok, existed}` (idempotent) |
-| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, analysis?:{state, code?}}]` (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
+| `GET /clips` | token | recent clips, newest first: `[{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, set?, suggested?, analysis?:{state, code?}}]` (`set` = `{key, label?, reps?, found?}`: the set marked done, `found` = reps seen, absent while searching; `suggested` = `{startMs, endMs}` in the clip) (kept 24 h, `CLIP_TTL_HOURS`; swept at boot and daily at 04:00 UTC; sidecar `<id>.json` written at cut) |
 | `POST /setup/snapshot` | token | same body as probe: `200 image/jpeg` (one 640 px frame: what the camera sees) or `422 {code}`; also proves the login |
 | `GET /session` | token | `{on, id?, startedAt?, cameras?, warnings?}` |
 | `POST /session` | token | `{on: true\|false}`: start / stop the session (the visible switch); returns the same body. Idempotent |
@@ -140,8 +140,9 @@ Auth = `?token=`. Errors are `{code, message}` with the matching HTTP status (me
 ## Set clips (no Record button)
 On `setDone` the station cuts the footage since the set began (15 to 150 s, from the ring buffer, no session needed), reads the
 skeleton at 5 fps, and asks the phone's set finder (`station_engine`, `{type:"range"}`) for the chain of movements closest to
-`reps`. Only that part (± 2 s) is kept; when nothing is found the whole stretch is, to trim by hand. The clip is `auto`, then
-measured like any other. One at a time; a search over 90 s is given up.
+`reps` that ends shortly before the tap ("done" is usually tapped right after the set; `ml/eval_range.py` scores it). Only that part (± 2 s) is kept; when nothing is found the whole stretch is, to trim by hand. The clip is `auto`, then
+measured like any other. The cut is immediate, the searches run one at a time; one over 5 min is given up.
+The phone shows nothing during the workout: `set` and `suggested` stay with the clip (`GET /clips`), to be linked from the recordings, during or after it.
 
 With `keep:true` (the athlete selects by hand in the app) nothing is cut away: the clip is the whole stretch (since the set began + 20 s, 60 to 150 s), the set found is only proposed (`startMs`/`endMs` in the answer, the screen loops it) and the station does not measure it. `POST /clips/:id/selection {startMs, endMs}` records what was selected next to the proposal and the skeleton it was made from, in `data/selections/<clipId>.json.gz` (newest 500), to improve the set finder.
 

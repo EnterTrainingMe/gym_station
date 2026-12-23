@@ -4,11 +4,11 @@ import { createSetClips } from './setClip.mjs';
 
 const T = 1_000_000_000;
 function make(find, cut, extra) {
-  const cuts = [], sent = [], dropped = [], measured = [];
+  const cuts = [], sent = [], dropped = [], measured = [], described = [];
   const run = createSetClips({ dataDir: '/d', manager: {}, now: () => T, find, startOf: async () => T - 62_000,
     cut: cut ?? (async (_d, _c, from, to) => { cuts.push([from - T, to - T]); return `clip${cuts.length}`; }),
-    drop: async (_d, id) => dropped.push(id), broadcast: (m) => sent.push(m), onClip: (id) => measured.push(id), ...extra });
-  return { run, cuts, sent, dropped, measured };
+    drop: async (_d, id) => dropped.push(id), describe: async (_d, id, more) => described.push([id, more]), broadcast: (m) => sent.push(m), onClip: (id) => measured.push(id), ...extra });
+  return { run, cuts, sent, dropped, measured, described };
 }
 
 test('the set found: only that part is kept, measured and told to the phone', async () => {
@@ -38,15 +38,26 @@ test('no footage: the phone is told, and the next set is still served', async ()
 });
 
 test('kept for a hand selection: nothing is cut away, the set is proposed and sampled, not measured here', async () => {
-  const proposed = [], samples = [];
+  const samples = [];
   const s = make(async () => ({ startMs: 20_000, endMs: 35_000, reps: 5, input: { frames: [] } }), undefined,
-    { propose: async (_d, id, r) => proposed.push([id, r]), sample: async (_d, id, x) => samples.push([id, x]) });
-  await s.run({ cameraId: 'a', key: 'k', sinceMs: 5_000, reps: 5, keep: true });
+    { sample: async (_d, id, x) => samples.push([id, x]) });
+  await s.run({ cameraId: 'a', key: 'k', label: ' Squat · 1/3 ', sinceMs: 5_000, reps: 5, keep: true });
   const range = { startMs: 18_000, endMs: 37_000 };
   assert.deepEqual(s.cuts, [[-60_000, 0]]);
   assert.deepEqual(s.dropped, []);
   assert.deepEqual(s.measured, []);
-  assert.deepEqual(proposed, [['clip1', range]]);
+  assert.deepEqual(s.described, [['clip1', { set: { key: 'k', label: 'Squat · 1/3', reps: 5, found: 5 }, suggested: range }]]);
   assert.deepEqual(samples, [['clip1', { frames: [], suggested: range, found: 5 }]]);
   assert.deepEqual(s.sent, [{ type: 'setClip', cameraId: 'a', key: 'k', clipId: 'clip1', reps: 5, ...range }]);
+});
+
+test('sets done while a search runs are cut at once: the ring forgets', async () => {
+  let finish;
+  const s = make(() => new Promise((ok) => { finish = () => ok(null); }));
+  s.run({ cameraId: 'a', key: 'k', sinceMs: 30_000, keep: true });
+  const second = s.run({ cameraId: 'a', key: 'l', sinceMs: 30_000, keep: true });
+  assert.equal(s.cuts.length, 2);
+  for (let i = 0; i < 2; i++) { await new Promise((r) => setTimeout(r)); finish(); }
+  await second;
+  assert.deepEqual(s.sent.map((m) => m.key), ['k', 'l']);
 });

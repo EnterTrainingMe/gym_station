@@ -118,8 +118,8 @@ export async function deleteClip(dataDir, id) {
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, lift?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. [eventId] = every clip of that event, however many. */
-export async function listClips(dataDir, { limit = 40, eventId } = {}) {
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, set?, suggested?, lift?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. [eventId] = every clip of that event, however many. */
+export async function listClips(dataDir, { limit = 100, eventId } = {}) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
     const m = /^([0-9a-f-]{36})\.json$/.exec(n);
@@ -129,7 +129,7 @@ export async function listClips(dataDir, { limit = 40, eventId } = {}) {
       if (eventId && meta.lift?.eventId !== eventId) continue;
       const mp4 = await stat(clipPath(dataDir, m[1]));
       const a = await readFile(analysisPath(dataDir, m[1]), 'utf8').then(JSON.parse).catch(() => null);
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(meta.lift && { lift: meta.lift }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(meta.set && { set: meta.set }), ...(meta.suggested && { suggested: meta.suggested }), ...(meta.lift && { lift: meta.lift }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, eventId ? undefined : limit);
