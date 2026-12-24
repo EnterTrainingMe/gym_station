@@ -106,6 +106,12 @@ export async function importClip(dataDir, stream) {
   }
 }
 
+/** Adds to what is known of a clip. Throws when the clip is gone (deleted meanwhile): it must not come back as a lone sidecar. */
+export async function describeClip(dataDir, id, more) {
+  const file = `${dataDir}/clips/${id}.json`;
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), ...more }));
+}
+
 /** Deletes one clip (mp4 + sidecar). false when it was not there. */
 export async function deleteClip(dataDir, id) {
   const gone = await stat(clipPath(dataDir, id)).then(() => true, () => false);
@@ -118,7 +124,7 @@ export async function deleteClip(dataDir, id) {
   return gone;
 }
 
-/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, set?, suggested?, lift?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. [eventId] = every clip of that event, however many. */
+/** Recent clips, newest first: [{clipId, cameraId, startedAt, durationS, sizeBytes, videoStartMs?, fps?, auto?, sessionId?, set?, by?, suggested?, lift?, analysis?: {state, code?}}]. Clips without a sidecar are skipped. [eventId] = every clip of that event, however many. */
 export async function listClips(dataDir, { limit = 100, eventId } = {}) {
   const dir = `${dataDir}/clips`, out = [];
   for (const n of await readdir(dir).catch(() => [])) {
@@ -129,7 +135,7 @@ export async function listClips(dataDir, { limit = 100, eventId } = {}) {
       if (eventId && meta.lift?.eventId !== eventId) continue;
       const mp4 = await stat(clipPath(dataDir, m[1]));
       const a = await readFile(analysisPath(dataDir, m[1]), 'utf8').then(JSON.parse).catch(() => null);
-      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(meta.set && { set: meta.set }), ...(meta.suggested && { suggested: meta.suggested }), ...(meta.lift && { lift: meta.lift }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
+      out.push({ clipId: m[1], cameraId: meta.cameraId, startedAt: meta.startedAt, durationS: meta.videoS ? Math.round(meta.videoS) : Math.round((meta.endedAt - meta.startedAt) / 1000) + PRE_S, sizeBytes: mp4.size, ...(meta.videoStartMs && { videoStartMs: meta.videoStartMs }), ...(meta.fps && { fps: meta.fps }), ...(meta.auto && { auto: true, sessionId: meta.sessionId }), ...(meta.set && { set: meta.set }), ...((meta.claimedBy ?? meta.set?.by) && { by: meta.claimedBy ?? meta.set.by }), ...(meta.suggested && { suggested: meta.suggested }), ...(meta.lift && { lift: meta.lift }), ...(a && { analysis: { state: a.state, ...(a.code && { code: a.code }) } }) });
     } catch { /* clip or sidecar gone/corrupt: not listed */ }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, eventId ? undefined : limit);

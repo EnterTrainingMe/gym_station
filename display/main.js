@@ -76,8 +76,17 @@ link = connect(token, (m) => {
   else if (m.type === 'live') renderLive(m);
   else if (m.type === 'playback') playback(m);
   else if (m.type === 'overlay') reloadOverlay(m.clipId);
+  else if (m.type === 'broadcast') showOnAir(m);
   else if (m.type === 'session') { session = m; showSession(); }
 }, undefined, 'display');
+
+// Everyone in front of the camera must know that it is public.
+function showOnAir(b) {
+  const el = document.getElementById('onair'), where = (b.watchUrl ?? '').replace('https://', '');
+  el.hidden = !b.on;
+  el.classList.toggle('hiding', !!b.hidden);
+  el.textContent = b.hidden ? `LIVE paused · ${where}` : `● LIVE · ${where}`;
+}
 
 // Always visible while the station watches the camera on its own (keypoints of everything, video of the sets).
 function showSession() {

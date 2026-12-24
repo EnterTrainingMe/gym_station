@@ -26,10 +26,13 @@ import { liveRoutes } from './live/routes.mjs';
 import { sessionRoutes } from './session/routes.mjs';
 import { scheduleSessionCleanup } from './session/cleanup.mjs';
 import { attachHub } from './realtime/hub.mjs';
+import { cleanBy } from './screen/screen.mjs';
 import { makeHandler } from './realtime/protocol.mjs';
 import { createArchive, scheduleArchiveSweep } from './archive/archive.mjs';
 import { archiveRoutes } from './archive/routes.mjs';
 import { createAnalysis } from './analysis/analysis.mjs';
+import { createBroadcast } from './broadcast/broadcast.mjs';
+import { broadcastRoutes } from './broadcast/routes.mjs';
 import { createSetClips } from './clips/setClip.mjs';
 
 const { PORT = 8090, DATA = '/data', CAMERAS_FILE = `${DATA}/cameras.json`, GYM_HOST, VERSION = 'dev',
@@ -39,13 +42,15 @@ const port = Number(PORT);
 await initLog(DATA);
 const token = await loadToken(DATA, process.env.TOKEN);
 const code = await loadCode(DATA, process.env.CODE);
+let hub = { broadcast: () => {} };
 const archive = createArchive({ dataDir: DATA });
-const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE, onSegment: archive.offer });
+// The public live page, switched on by hand only.
+const live = createBroadcast({ broadcast: (m) => hub.broadcast(m) });
+const manager = await createCameraManager({ dataDir: DATA, file: CAMERAS_FILE, onSegment: (cameraId, path, seg) => { live.offer(cameraId, path, seg); return archive.offer(cameraId, path, seg); } });
 keepStreamsRegistered(() => manager.list());
 scheduleClipSweep(DATA);
 
 const isAuthorized = makeAuth(token);
-let hub = { broadcast: () => {} };
 const bluetooth = createBluetooth();
 const speakerSettings = await createSettings(DATA);
 const speech = createSpeech({ dataDir: DATA, settings: speakerSettings });
@@ -67,18 +72,20 @@ const uploads = createUploads({ dataDir: DATA, broadcast: (m) => hub.broadcast(m
 const measureClip = (clipId) => analysis.enqueue(clipId);
 // The live rep counter (+ phases, one generic spoken line): fed by the session's pose worker, shown on the screen and the phones.
 const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broadcast(m), say: (text, lang) => countdown.say(text, lang) });
-const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim });
+const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim, onStop: (why) => live.stop(why) });
 archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
 // A set marked done in the app: its clip is found by the reps, no Record button.
-const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip, tracks: sessions.tracks,
-  onCut: (cameraId, from, to) => { sessions.noteManual(cameraId, 'start', from); sessions.noteManual(cameraId, 'stop', to); } });
+const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip, tracks: sessions.tracks, shared: sessions.shared,
+  onCut: (cameraId, from, to, how) => { sessions.noteManual(cameraId, 'start', from); sessions.noteManual(cameraId, 'stop', to, how); } });
 const handler = makeHandler(DATA, manager, {
-  onSetDone: setClips,
-  onSetInfo: (info) => { sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
+  onSetDone: (msg) => { sessions.notePerson(cleanBy(msg.by)); return setClips(msg); },
+  onSetInfo: (info) => { sessions.notePerson(info?.by); live.noteSetInfo(info); sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
   onClip: measureClip,
-  onEvent: (event) => { sessions.noteEvent(event?.id); if (!event) archive.show(); },
+  onEvent: (event) => { sessions.noteEvent(event?.id); live.noteEvent(event); if (!event) { archive.show(); live.hide('private', false); live.hide('lift', false); } },
+  onOffAir: live.hide,
   onPrivate: (on) => {
+    live.hide('private', on);
     for (const c of manager.list()) sessions.noteManual(c.id, on ? 'start' : 'stop'); // the session cuts no clip of that moment either
     if (on) archive.hide().catch((e) => log('error', 'archive_hide_failed', { message: e.message }));
     else archive.show();
@@ -96,12 +103,13 @@ const server = createServer([
   cameraRoutes({ manager, isAuthorized, onChanged: () => hub.broadcast({ type: 'camerasChanged' }) }),
   setupRoutes({ isAuthorized }),
   archiveRoutes({ dataDir: DATA, archive, isAuthorized, cut: async (cameraId, from, to) => cutClip(DATA, await archive.asRing(cameraId), from, to, { fps: manager.list().find((c) => c.id === cameraId)?.video?.fps, saved: true }) }),
+  broadcastRoutes({ broadcast: live, sessions, manager, isAuthorized }),
   sessionRoutes({ dataDir: DATA, sessions, isAuthorized }),
-  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis, uploads }),
+  clipRoutes({ dataDir: DATA, isAuthorized, onOverlay: (clipId) => hub.broadcast({ type: 'overlay', clipId }), analysis, uploads, onClaim: (clipId) => hub.broadcast({ type: 'autoClip', clipId }) }),
   staticRoutes({ displayDir: DISPLAY_DIR }),
 ]);
 const boot = Date.now(); // a display that sees a new value was loaded before a restart (deploy): it reloads itself
-hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot(), { type: 'session', ...sessions.info() }]);
+hub = attachHub(server, isAuthorized, handler, () => [{ type: 'hello', boot }, ...handler.snapshot(), { type: 'session', ...sessions.info() }, { type: 'broadcast', ...live.info() }]);
 scheduleSessionCleanup(DATA, sessions.activeId);
 scheduleArchiveSweep(archive);
 sessions.resume();

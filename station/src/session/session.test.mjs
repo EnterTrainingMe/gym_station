@@ -135,3 +135,33 @@ test('every camera is watched, also one added or removed while the session runs'
   assert.equal(r.watchers.get('front').stopped, true);
   await r.sessions.stop();
 });
+
+test('two people in the session make it a shared platform, until one is not heard of for two hours', async () => {
+  const r = await rig(); await r.sessions.start();
+  r.sessions.notePerson({ id: 1 }); r.sessions.notePerson({ id: 1 }); r.sessions.notePerson(undefined);
+  assert.equal(r.sessions.info().shared, undefined);
+  r.sessions.notePerson({ id: 2 });
+  assert.equal(r.sent.at(-1).shared, true);
+  r.clock.t += 3 * 3600e3; r.sessions.notePerson({ id: 1 });
+  assert.equal(r.sessions.info().shared, undefined);
+  await r.sessions.stop();
+});
+
+test('an exact set covers only what lies inside it', async () => {
+  const count = async (from, to) => {
+    const r = await rig(); await r.sessions.start();
+    r.sessions.noteManual('side', 'start', from * 1000); r.sessions.noteManual('side', 'stop', to * 1000, { exact: true });
+    r.run('side', T0, T0 + 5, 0.0005); r.run('side', T0 + 5, T0 + 45, 0.05); r.run('side', T0 + 45, T0 + 100, 0.0005);
+    await r.sessions.stop();
+    return r.cuts.length;
+  };
+  assert.equal(await count(T0 + 5, T0 + 45), 0);  // the same set
+  assert.equal(await count(T0 + 45, T0 + 60), 1); // the neighbour's: overlaps by the slack only
+});
+
+test('the end of the session is told (the public page ends with it)', async () => {
+  const why = [];
+  const r = await rig({ onStop: (w) => why.push(w) });
+  await r.sessions.start(); await r.sessions.stop('NO_PHONE');
+  assert.deepEqual(why, ['NO_PHONE']);
+});

@@ -32,6 +32,7 @@ Add more cameras the same way (front, side, other room). Nothing needs a restart
 | `station/src/setup` | LAN scan for RTSP devices, camera probe (tells login / network / path errors apart) |
 | `station/src/pairing` | QR payload + SVG, loopback-only `/pair/info` |
 | `station/src/live` | go2rtc: one RTSP session per Tapo, WebRTC + re-stream |
+| `station/src/broadcast` | the public live page: segments + state sent to the video storage ([protocol](docs/protocol.md#going-live)) |
 | `station/src/buffer` | per-camera ffmpeg ring buffer (3 min) + the index that dates every segment, delayed view |
 | `station/src/session` | the session: motion per second -> only the sets are kept as clips, keypoints of everything ([protocol](docs/protocol.md#session-watching-without-being-asked)) |
 | `station/src/clips` | cut a clip from the buffer, clip download, cleanup |

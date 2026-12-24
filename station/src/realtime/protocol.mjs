@@ -10,7 +10,7 @@ import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, d
 
 const HOLD_BEFORE_MS = 10_000; // the pre-roll and the segment it falls in
 
-export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate, onSetDone } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate, onOffAir, onSetDone } = {}) {
   const startedAt = new Map(); // cameraId -> {at: epoch ms of startSet, release: lets the ring forget that footage}
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -85,6 +85,8 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
     }
     // An athlete who does not want to be filmed is on the platform: nothing of it may be kept, on any camera.
     if (msg.type === 'privateLift') return onPrivate?.(msg.on === true);
+    // Not on the public page: a lift filmed for the athlete only, or somebody who asked ('hand').
+    if (msg.type === 'offAir') return onOffAir?.(msg.why === 'lift' ? 'lift' : 'hand', msg.on === true);
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
     if (msg.type === 'setDone') {
       // Recording by hand already covers the set; during an event nothing is cut without the athlete's consent.

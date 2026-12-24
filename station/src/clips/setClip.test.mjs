@@ -82,3 +82,15 @@ test('reps missing in the keypoints: the video of that camera is read, the bette
   await s.run({ cameraId: 'a', key: 'k', sinceMs: 5_000, reps: 5, keep: true });
   assert.deepEqual(s.sent.at(-1), { type: 'setClip', cameraId: 'b', key: 'k', clipId: 'clip1', reps: 5, startMs: 39_000, endMs: 57_000 });
 });
+
+test('two lifters: each clip says whose it is, and a set already found is not given to the next one', async () => {
+  const covered = [], asked = [];
+  const s = make(async () => null, undefined, { shared: () => true, onCut: (...a) => covered.push(a), sample: async () => {},
+    tracks: (from, to) => [{ cameraId: 'a', aspect: 1.8, frames: Array.from({ length: (to - from) / 1000 }, (_, i) => ({ t: from + i * 1000, p: [] })) }],
+    findIn: async (input) => { asked.push(input.frames.length); return { startMs: 40_000, endMs: 52_000, reps: 3, input }; } });
+  await s.run({ cameraId: 'a', key: 'k', sinceMs: 5_000, reps: 3, keep: true, by: { id: 1, name: 'Ann' } });
+  await s.run({ cameraId: 'a', key: 'l', sinceMs: 5_000, reps: 3, keep: true, by: { id: 2, name: 'Bo' } });
+  assert.deepEqual(asked, [60, 47]);
+  assert.deepEqual(covered[0], ['a', T - 20_000, T - 8_000, { exact: true }]);
+  assert.deepEqual(s.described.map(([, d]) => d.set.by.name), ['Ann', 'Bo']);
+});

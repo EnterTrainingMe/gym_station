@@ -41,6 +41,9 @@ export function cleanScreen(msg, knownCameraIds) {
   return out;
 }
 
+/** Who a phone belongs to: {id, name}, or undefined (an older app). */
+export const cleanBy = (by) => (Number.isInteger(by?.id) && by.id > 0 ? { id: by.id, ...(str(by.name, 60) && { name: str(by.name, 60) }) } : undefined);
+
 /** Phone message -> the set info card, or null to clear it. restEndsAt = epoch ms: the display counts down by itself. */
 export function cleanSetInfo(info) {
   if (!info || typeof info !== 'object') return null;
@@ -50,6 +53,8 @@ export function cleanSetInfo(info) {
   const loading = cleanLoading(info.loading); // the plates to put on, drawn
   if (loading) out.loading = loading;
   if (['en', 'fr', 'pl'].includes(info.lang)) out.lang = info.lang; // the app's language: the countdown is spoken in it
+  const by = cleanBy(info.by);
+  if (by) out.by = by; // whose set it is: several people may share the platform
   return out.exercise ? out : null; // nothing to show without an exercise
 }
 

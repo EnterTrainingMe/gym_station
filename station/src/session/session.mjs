@@ -14,6 +14,7 @@ const NO_PHONE_MS = 15 * 60e3;                                       // nobody c
 const RESUME_MS = 10 * 60e3;                                         // a Pi that rebooted resumes a session this fresh
 const TICK_MS = 30_000;
 const MANUAL_SLACK_MS = 20_000;
+const PEOPLE_MS = 2 * 3600e3;                                        // somebody not heard of for that long has left the platform
 const TRACK_MS = 180_000, TRACK_STEP_MS = 180;                       // keypoints kept in memory, as long as the ring's footage, 5 per second
 
 const inGb = (bytes) => Math.round(bytes / GB * 10) / 10;
@@ -24,14 +25,17 @@ const freeBytesOf = async (dir) => { const f = await statfs(dir).catch(() => nul
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, free: freeBytes = () => freeBytesOf(dataDir), now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, onStop = () => {}, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, free: freeBytes = () => freeBytesOf(dataDir), now = Date.now }) {
   const root = `${dataDir}/sessions`;
   let stoppedWhy = null;     // why the last session stopped (or could not start) without the user asking
   let eventId = null;        // the competition running: longer session, and what it cuts belongs to that event
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
+  const people = new Map();  // user id -> last time their phone said something
+  const shared = () => [...people.values()].filter((at) => now() - at < PEOPLE_MS).length > 1;
+
   const info = () => (s
-    ? { on: true, id: s.id, startedAt: s.startedAt, cameras: [...s.cams.keys()], ...(s.warnings.size && { warnings: [...s.warnings] }) }
+    ? { on: true, id: s.id, startedAt: s.startedAt, cameras: [...s.cams.keys()], ...(shared() && { shared: true }), ...(s.warnings.size && { warnings: [...s.warnings] }) }
     : { on: false, ...(stoppedWhy && { reason: stoppedWhy }) });
   const announce = () => broadcast({ type: 'session', ...info() });
   const warn = (code, message) => { if (s && !s.warnings.has(code)) { s.warnings.add(code); log('warn', 'session_warning', { code, message }); announce(); } };
@@ -60,7 +64,9 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     sess.chain = sess.chain.then(async () => {
       const fromMs = iv.fromS * 1000, toMs = Math.min(iv.toS * 1000, now());
       const mine = [...sess.manual, ...[...sess.open].map(([cam, from]) => ({ cameraId: cam, from, to: now() }))];
-      if (mine.some((m) => m.cameraId === cameraId && m.from - MANUAL_SLACK_MS < toMs && m.to + MANUAL_SLACK_MS > fromMs)) {
+      // [exact] = one lifter's set on a shared platform: only that set is covered, what goes beyond it may be somebody else's.
+      const covers = (m) => (m.exact ? m.from - MANUAL_SLACK_MS <= fromMs && m.to + MANUAL_SLACK_MS >= toMs : m.from - MANUAL_SLACK_MS < toMs && m.to + MANUAL_SLACK_MS > fromMs);
+      if (mine.some((m) => m.cameraId === cameraId && covers(m))) {
         sess.queue.push(JSON.stringify({ t: now(), type: 'skip', cameraId, why: 'recorded by hand', fromMs, toMs }));
         return; // the phone's own clip of that set exists: no duplicate
       }
@@ -157,6 +163,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     await writeFile(`${root}/${sess.id}/meta.json`, JSON.stringify({ id: sess.id, startedAt: sess.startedAt, endedAt: now(), why })).catch(() => {});
     await rm(`${root}/active.json`, { force: true });
     s = null;
+    onStop(why);
     stoppedWhy = why === 'user' ? null : why; // kept: the phone may be asleep now
     log(why === 'user' ? 'info' : 'warn', 'session_stopped', { id: sess.id, why, freeGb: inGb(await freeBytes()) });
     announce();
@@ -178,10 +185,18 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     tracks: (fromMs, toMs) => [...(s?.cams ?? [])].map(([cameraId, { track }]) => ({ cameraId, aspect: track.aspect, frames: track.frames.filter((f) => f.t >= fromMs && f.t <= toMs) })).filter((t) => t.frames.length),
     noteEvent(id) { eventId = id ?? null; },
     noteSetInfo(i) { if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
-    noteManual(cameraId, phase, atMs = now()) {
+    shared,
+    /** Somebody's phone spoke ({id, name}): two people = a shared platform. */
+    notePerson(by) {
+      if (!by) return;
+      const before = shared();
+      people.set(by.id, now());
+      if (s && shared() !== before) announce();
+    },
+    noteManual(cameraId, phase, atMs = now(), { exact = false } = {}) {
       if (!s) return;
       if (phase === 'start') s.open.set(cameraId, atMs);
-      else if (s.open.has(cameraId)) { s.manual = [...s.manual, { cameraId, from: s.open.get(cameraId), to: atMs }].slice(-30); s.open.delete(cameraId); }
+      else if (s.open.has(cameraId)) { s.manual = [...s.manual, { cameraId, from: s.open.get(cameraId), to: atMs, exact }].slice(-30); s.open.delete(cameraId); }
       ev({ type: phase === 'start' ? 'startSet' : 'stopSet', cameraId });
     },
   };

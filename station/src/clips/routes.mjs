@@ -1,11 +1,13 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { json, readJson, sendError } from '../http/respond.mjs';
-import { clipPath, listClips, deleteClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
+import { clipPath, listClips, deleteClip, describeClip, thumbnail, overlayPath, overlayOf, importClip } from './clips.mjs';
+import { cleanBy } from '../screen/screen.mjs';
+import { StationError } from '../errors/errors.mjs';
 import { saveChoice } from './selections.mjs';
 import { log } from '../logging/log.mjs';
 
-export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null, uploads = null }) => async (req, res, u) => {
+export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analysis = null, uploads = null, onClaim = () => {} }) => async (req, res, u) => {
   if (u.pathname === '/clips' && req.method === 'GET') {
     if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
     const eventId = Number(u.searchParams.get('event')) || undefined;
@@ -25,8 +27,19 @@ export const clipRoutes = ({ dataDir, isAuthorized, onOverlay = () => {}, analys
   const measure = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/analyze$/.exec(u.pathname);
   const send = req.method === 'POST' && uploads && /^\/clips\/([0-9a-f-]{36})\/upload$/.exec(u.pathname);
   const chose = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/selection$/.exec(u.pathname);
-  if (!m && !del && !jpg && !over && !measure && !send && !chose) return false;
+  const claim = req.method === 'POST' && /^\/clips\/([0-9a-f-]{36})\/claim$/.exec(u.pathname);
+  if (!m && !del && !jpg && !over && !measure && !send && !chose && !claim) return false;
   if (!isAuthorized(u)) return json(res, 401, { code: 'UNAUTHORIZED', message: 'wrong token' }), true;
+  if (claim) { // "this is me": the clip belongs to whoever says so last
+    try {
+      const by = cleanBy((await readJson(req)).by);
+      if (!by) throw new StationError('UNKNOWN', 'by {id, name} is required');
+      await describeClip(dataDir, claim[1], { claimedBy: by }).catch((e) => { throw e.code === 'ENOENT' ? new StationError('NO_FOOTAGE', 'clip not found (expired?)', 404) : e; });
+      onClaim(claim[1]);
+      json(res, 200, { ok: true });
+    } catch (e) { sendError(res, e); }
+    return true;
+  }
   if (chose) {
     try { json(res, 200, { ok: await saveChoice(dataDir, chose[1], await readJson(req)) }); } catch (e) { sendError(res, e); }
     return true;

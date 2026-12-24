@@ -27,6 +27,8 @@ Every message about a camera carries `cameraId` (ids from `GET /cameras?token=`)
 | phone → station → all | `{type:"setInfo", info}` | the current-set card on the screen (`info:null` clears it); kept and replayed like `screen` |
 | phone → station → all | `{type:"event", event}` | a competition: ranking or lift card on the screen (`event:null` ends it); kept and replayed. See [Event](#event) |
 | phone → station | `{type:"privateLift", on}` | an athlete who refused to be filmed is on the platform (see [Event](#event)) |
+| phone → station | `{type:"offAir", why:"lift"\|"hand", on}` | hide the platform on the public page (see [Going live](#going-live)) |
+| station → all | `{type:"broadcast", on, cameraId?, watchUrl?, startedAt?, hidden?, hand?, lagging?}` | the public page: on air or not, hidden, connection too slow |
 | station → all | `{type:"upload", clipId, state}` | `queued`, `sending`, `sent`, `failed` |
 
 Playing a recording: `{type:"playback", pane:0..3|null, action, value?}` (phone → station → display; `pane:null` = every recording on
@@ -59,6 +61,24 @@ camera with a column. `cells` follow the columns, attempt by attempt. At most 10
 - While an event is set, a session lasts 12 h instead of 4. A clip of an event is kept 7 days, or the usual 24 h once sent.
 - `privateLift on:true`: the session cuts nothing of that moment and the day's archive neither keeps it nor the 10 s before. `on:false` ends it
   (so does `event:null`). The live picture on the screen is not touched.
+
+## Going live
+`POST /broadcast {on:true, cameraId, by:{id,name}, watchUrl, targets}` puts one camera on a public page; `{on:false}` ends it; `GET /broadcast` = its state.
+`targets` = `{playlist, state, segments:[30]}`, each `{uploadUrl, headers}`: signed addresses the phone got from the API (`POST /admin/live-stream`, admins
+only), valid 13 h. Only `https://*.r2.cloudflarestorage.com`. Code: `station/src/broadcast/`.
+
+- The ring's finished segments of that camera are sent as they are, then a playlist of the last 6. The 30 names go round (`s07.ts?n=<number>`), so nothing
+  has to be cleaned. At most 2 segments wait: a slow network skips footage (`lagging`), it never falls further behind. **The camera does not follow the TV.**
+- `state.json`, on change (1 per second at most) and every 15 s: `{onAir, hidden, at, event?, info?}`. `event` = the competition message, without `current`
+  while hidden. `info` = `{name, exercise, set, weight, reps, restEndsAt, lang}`, only when the set card comes from the person who went live.
+- **Hidden** while any of these lasts, and 10 s more: `privateLift`; `offAir why:"lift"` (filmed for the athlete only); `offAir why:"hand"` (anyone connected).
+  No segment that began in that time is sent.
+- It starts the session when none runs, and ends with it. Off after a restart of the station.
+
+## Several people on one platform
+`setInfo.info.by` and `setDone.by` = `{id, name}`: whose phone it is. The clip keeps it (`by` in `GET /clips`); `POST /clips/:id/claim {by}` ("this is me")
+changes it. Two different people heard of within 2 hours = `shared:true` in the session. Then `setDone` stops the session from cutting **only the set
+it found** (alone: the whole stretch), so the other lifter's set gets its own clip, and a set found for one person is not proposed to another.
 
 **Overlay** (what the phone measured on a clip, `PUT /clips/:id/overlay`) = `{range?:{start,end}, measures?, pose?}`, every time on
 the timeline of the clip the **station** holds (the phone adds its trim offset, so the trimmed video is never re-uploaded).

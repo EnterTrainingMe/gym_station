@@ -30,6 +30,7 @@
   #setinfo{position:absolute;top:0;right:0;bottom:0;width:26vw;box-sizing:border-box;z-index:4;background:#000;border-left:3px solid #333;padding:56px 1.5vw 24px;display:flex;flex-direction:column;gap:2vh;overflow:hidden;font-variant-numeric:tabular-nums}
   #setinfo[hidden],#setinfo [hidden]{display:none}
   #setinfo .ex{font-size:2.4vw;font-weight:700;color:#7fd0ff;line-height:1.2}
+  #setinfo .by{font-size:1.8vw;opacity:.75}
   #setinfo .title{font-size:2vw;opacity:.6}
   #setinfo .big{font-size:6.5vw;font-weight:800;line-height:1;white-space:nowrap}
   #setinfo .big.done{color:#6ddc7a}
@@ -82,6 +83,9 @@
   #sessionbadge{position:fixed;right:12px;bottom:12px;z-index:10;padding:4px 12px;border-radius:8px;background:#0b6e4f;color:#fff;font-weight:700;font-size:18px;pointer-events:none}
   #livecount{position:fixed;left:24px;top:24px;z-index:9;min-width:180px;padding:12px 24px;border-radius:18px;background:rgba(0,0,0,.62);color:#fff;text-align:center;pointer-events:none}
   #livecount[hidden]{display:none} #livecount small{display:block;font-size:22px;opacity:.8;text-transform:uppercase;letter-spacing:.08em} #livecount b{display:block;font-size:110px;line-height:1.05} #livecount span{display:block;font-size:30px;font-weight:700;color:#7cf0b4}
+  /* what the room must know: this camera is public */
+  #onair{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9;padding:6px 18px;border-radius:12px;background:#d22;color:#fff;font-weight:700;font-size:22px;pointer-events:none}
+  #onair[hidden]{display:none} #onair.hiding{background:#444}
   #sessionbadge[hidden]{display:none} #sessionbadge.warn{background:#e6a700;color:#000}
   .debug{position:absolute;left:12px;top:52px;z-index:3;padding:6px 10px;border-radius:8px;background:#000b;font:14px/1.5 ui-monospace,monospace;white-space:pre} body:not(.show-debug) .debug{display:none}
   body.idle{cursor:none}
@@ -117,6 +121,7 @@
 <div id="storage"></div>
 <div id="sessionbadge" hidden></div>
 <div id="livecount" hidden></div>
+<div id="onair" hidden></div>
 <div id="setup" hidden></div>
 <button id="pairchip" title="Show the QR code and the address to connect a phone">Pair phone</button>
 <div id="health" hidden></div>

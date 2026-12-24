@@ -12,10 +12,11 @@ export function renderSetInfo(info) {
   el.hidden = !info;
   document.body.classList.toggle('has-set', !!info);
   if (!info) return;
-  el.innerHTML = '<div class="ex"></div><div class="format"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
+  el.innerHTML = '<div class="by"></div><div class="ex"></div><div class="format"></div><div class="title"></div><div class="big"></div><div class="bar"><div></div></div>'
     + '<div class="load"></div><div class="toload"></div><div class="meta"></div><div class="extra"></div><div class="hint"></div><div class="next"><small></small><span></span></div>';
   const $ = (c) => el.querySelector(c);
   const put = (c, text) => { $(c).textContent = text ?? ''; $(c).hidden = !text; };
+  put('.by', info.by?.name);
   put('.ex', info.exercise);
   put('.format', info.format);
   put('.hint', info.hint && `💡 ${info.hint}`);
