@@ -27,3 +27,19 @@ test('freeze: the display moves a frozen view by a frame and everybody learns wh
   assert.equal(sent.at(-1).at, at + 40);
   assert.equal(handle.snapshot().find((m) => m.type === 'screen').at, at + 40);
 });
+
+test('a set done films the cameras on the screen, not the one the phone has selected', async () => {
+  const done = [], handle = makeHandler('/nowhere', { list: () => ['a', 'b', 'c'].map((id) => ({ id })), statusOf: async () => ({ status: 'online' }) }, { onSetDone: (m) => done.push([m.cameraId, m.cameraIds]) });
+  const say = (m) => handle(m, () => {}), clip = { kind: 'clip', clipId: '00000000-0000-0000-0000-000000000000' };
+  await say({ type: 'screen', panes: [{ kind: 'live', cameraId: 'b' }] });
+  await say({ type: 'setDone', cameraId: 'a' });
+  await say({ type: 'screen', panes: [clip] });
+  await say({ type: 'setDone', cameraId: 'a' });
+  await say({ type: 'screen', panes: [{ kind: 'live', cameraId: 'b' }, { kind: 'live', cameraId: 'c' }] });
+  await say({ type: 'setDone', cameraId: 'c' });
+  await say({ type: 'startSet', cameraId: 'b' });
+  await say({ type: 'setDone', cameraId: 'b' });
+  await say({ type: 'startSet', cameraId: 'c' });
+  await say({ type: 'setDone', cameraId: 'a' }); // both are recorded by hand
+  assert.deepEqual(done, [['b', ['b']], ['a', []], ['c', ['b', 'c']], ['c', ['c']]]);
+});

@@ -88,6 +88,11 @@ export function markRecording(cameraIds) {
   for (const s of shown) s.el.classList.toggle('rec', s.kind === 'live' && cameraIds.has(s.cameraId));
 }
 
+/** A red dot next to the name of the live cameras the session saves. */
+export function markSaving(cameraIds) {
+  for (const s of shown) s.el.classList.toggle('saving', s.kind === 'live' && cameraIds.includes(s.cameraId));
+}
+
 /** The camera of the first live pane (the mouse controls highlight it). */
 export const currentCamera = () => shown.find((s) => s.kind === 'live')?.cameraId ?? null;
 

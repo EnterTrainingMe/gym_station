@@ -89,8 +89,11 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
     if (msg.type === 'offAir') return onOffAir?.(msg.why === 'lift' ? 'lift' : 'hand', msg.on === true);
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
     if (msg.type === 'setDone') {
+      // The cameras the athlete sees on the screen, not the one the phone has selected (only used when no camera is shown).
+      const { panes, pip } = screen(), live = [...new Set([...panes.filter((p) => p.kind === 'live').map((p) => p.cameraId), ...(pip ? [pip] : [])])];
+      const cameraIds = live.filter((id) => !startedAt.has(id)), cameraId = !live.length || cameraIds.includes(msg.cameraId) ? msg.cameraId : cameraIds[0];
       // Recording by hand already covers the set; during an event nothing is cut without the athlete's consent.
-      if (!startedAt.has(msg.cameraId) && !event) onSetDone?.(msg);
+      if (cameraId && !startedAt.has(cameraId) && !event) onSetDone?.({ ...msg, cameraIds, cameraId });
     } else if (msg.type === 'startSet') {
       // Refuse early with the real reason (wrong password, unplugged...) instead of failing 3 s after STOP.
       const st = await manager.statusOf(msg.cameraId);

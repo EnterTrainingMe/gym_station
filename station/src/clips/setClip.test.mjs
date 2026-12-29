@@ -94,3 +94,20 @@ test('two lifters: each clip says whose it is, and a set already found is not gi
   assert.deepEqual(covered[0], ['a', T - 20_000, T - 8_000, { exact: true }]);
   assert.deepEqual(s.described.map(([, d]) => d.set.by.name), ['Ann', 'Bo']);
 });
+
+test('two cameras on the screen: both are kept, the set found on one is proposed on the other', async () => {
+  const cams = [], starts = { clip1: T - 62_000, clip2: T - 63_000 };
+  const s = make(undefined, async (_d, c) => { cams.push(c); return `clip${cams.length}`; }, { startOf: async (_d, id) => starts[id], sample: async () => {},
+    tracks: () => [{ cameraId: 'b', aspect: 1.8, frames: [] }], findIn: async (input) => ({ startMs: 40_000, endMs: 52_000, reps: 5, input }) });
+  await s.run({ cameraId: 'a', cameraIds: ['a', 'b'], key: 'k', sinceMs: 5_000, reps: 5, keep: true });
+  assert.deepEqual(cams.sort(), ['a', 'b']);
+  assert.deepEqual(s.described.map(([id, d]) => [id, d.suggested]), [['clip2', { startMs: 41_000, endMs: 57_000 }], ['clip1', { startMs: 40_000, endMs: 56_000 }]]);
+});
+
+test('one of the cameras is off: the other is still kept', async () => {
+  for (const off of ['a', 'b']) {
+    const s = make(async () => null, async (_d, c) => { if (c === off) throw Object.assign(new Error('off'), { code: 'NO_FOOTAGE' }); return `clip-${c}`; });
+    await s.run({ cameraId: 'a', cameraIds: ['a', 'b'], key: 'k', sinceMs: 5_000, reps: 5, keep: true });
+    assert.deepEqual(s.described.map(([id, d]) => [id, d.set.found]), [[off === 'a' ? 'clip-b' : 'clip-a', 0]]);
+  }
+});

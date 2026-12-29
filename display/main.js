@@ -1,7 +1,7 @@
 import { setLogSink } from './log.js';
 import { connect } from './realtime/connection.js';
 import { renderHealth } from './live/cameraHealth.js';
-import { renderScreen, markRecording, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
+import { renderScreen, markRecording, markSaving, currentCamera, playback, playheads, reloadOverlay, liveStats, renderDebug } from './screen/screenView.js';
 import { renderSetInfo } from './setinfo/setInfoPanel.js';
 import { renderEvent } from './event/eventView.js';
 import { sessionText } from './live/sessionText.js';
@@ -92,7 +92,8 @@ function showOnAir(b) {
 function showSession() {
   const b = document.getElementById('sessionbadge');
   b.hidden = !session.on;
-  const { text, warn } = sessionText(session, cameras);
+  const { text, warn, saving } = sessionText(session, cameras);
+  markSaving(saving);
   b.classList.toggle('warn', warn);
   b.textContent = text;
 }

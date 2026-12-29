@@ -50,6 +50,8 @@ test('a delayed view draws the set filmed at the moment it shows, the latest whe
 
 test('session badge: each camera says if it is saving', () => {
   const cameras = [{ id: 'a', name: 'Front', status: 'online' }, { id: 'b', name: 'Side', status: 'offline', error: { code: 'CAMERA_AUTH_FAILED' } }, { id: 'c', name: 'Rack', status: 'offline', error: { code: 'CAMERA_UNREACHABLE' } }];
-  assert.deepEqual(sessionText({ on: true, cameras: ['a', 'b', 'c'] }, cameras), { text: 'Session on  ·  ● Front  ·  ✕ Side: not saving  ·  ○ Rack: off', warn: true });
+  assert.deepEqual(sessionText({ on: true, cameras: ['a', 'b', 'c'] }, cameras), { text: 'Session recording on  ·  Side: not saving', warn: true, saving: ['a'] });
+  assert.equal(sessionText({ on: true, cameras: ['a', 'c'] }, [cameras[0], cameras[2]]).text, 'Session recording on');
+  assert.deepEqual(sessionText({ on: false }, cameras).saving, []);
   assert.equal(sessionText({ on: true, cameras: ['a', 'c'] }, [cameras[0], cameras[2]]).warn, false);
 });

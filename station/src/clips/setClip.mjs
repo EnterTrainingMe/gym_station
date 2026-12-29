@@ -45,6 +45,7 @@ export async function findInTrack(input, { signal = AbortSignal.timeout(TIMEOUT_
  * the reps are looked for, and only that part is kept (the whole stretch when nothing is found, to trim by hand).
  * With `keep` the athlete selects by hand: nothing is cut away, the set found is only proposed (startMs/endMs).
  * The phone does not know which camera sees the athlete: with a session on, the one where the reps are in its keypoints is taken ([tracks]).
+ * The other cameras on the screen ([cameraIds]) are kept too, whole, with the same moment proposed: every angle shown is recorded.
  * Which set it is (`set`: {key, label, reps, found}) stays with the clip, so it can be linked long after the set.
  * Sends {type:'setClip', cameraId, key, clipId, reps (found), startMs?, endMs?} or {type:'setClip', cameraId, key, code}.
  */
@@ -69,11 +70,29 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
 
   const shifted = (found, ms) => ({ ...found, startMs: Math.max(0, found.startMs + ms), endMs: found.endMs + ms, input: { ...found.input, durationMs: found.input.durationMs + ms, frames: found.input.frames.map((f) => ({ ...f, t: f.t + ms })) } });
 
-  function run({ cameraId: asked, key, label, sinceMs, reps, keep, by }, toMs) {
+  function run({ cameraId: asked, cameraIds, key, label, sinceMs, reps, keep, by }, toMs) {
     const askedS = sinceMs / 1000 || MAX_S;
     const fromMs = toMs - Math.min(MAX_S, keep ? Math.max(KEEP_MIN_S, askedS + LEAD_S) : Math.max(MIN_S, askedS)) * 1000;
     const set = { key, ...(label && { label }), ...(reps && { reps }), ...(by && { by }) };
-    let cameraId = asked, release = () => {}, seen = null;
+    let cameraId = asked, release = () => {}, seen = null, angles = [];
+    const cutAngle = async (c) => {
+      try {
+        const id = await cut(dataDir, c, fromMs, toMs, { auto: true, set });
+        if (!shared()) onCut(c, fromMs, toMs);
+        broadcast({ type: 'autoClip', cameraId: c, clipId: id });
+        return id;
+      } catch (e) { log('warn', 'set_angle_failed', { cameraId: c, code: e.code, message: e.message }); return null; } // one camera off: the others stay
+    };
+    /** [range] = where the set is, epoch ms; undefined = not found. */
+    const describeAngles = async (told, range) => {
+      for (const id of await Promise.all(angles)) {
+        if (!id) continue;
+        try {
+          const zero = range && await startOf(dataDir, id);
+          await describe(dataDir, id, { set: told, ...(range && { suggested: { startMs: Math.max(0, range.fromMs - zero), endMs: range.toMs - zero } }) });
+        } catch (e) { log('warn', 'set_angle_failed', { clipId: id, message: e.message }); } // deleted meanwhile
+      }
+    };
     // Cut at once, whatever the searches still waiting: the footage does not stay in the ring for long.
     const cutting = (async () => {
       seen = await seenBy(asked, fromMs, toMs, reps, by);
@@ -83,7 +102,9 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
       // The session must not cut the same moment again. On a shared platform the stretch may also hold somebody else's set: only the set found is covered.
       if (!shared()) onCut(cameraId, fromMs, toMs);
       else if (seen) onCut(cameraId, fromMs + seen.found.startMs, fromMs + seen.found.endMs, { exact: true });
-      const id = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, set });
+      const main = cut(dataDir, cameraId, fromMs, toMs, { auto: true, set });
+      angles = cameraIds.filter((c) => c !== cameraId).map(cutAngle);
+      const id = await main;
       if (keep) broadcast({ type: 'autoClip', cameraId, clipId: id }); // it can be watched now, the search goes on
       return id;
     })();
@@ -101,6 +122,10 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
         }
         let clipId = whole, range;
         const hit = found?.startMs !== undefined, told = { ...set, found: found?.reps ?? 0 };
+        if (angles.length) {
+          const zero = hit && await startOf(dataDir, whole);
+          await describeAngles(told, hit ? { fromMs: zero + found.startMs - PAD_MS, toMs: zero + found.endMs + PAD_MS } : undefined);
+        }
         if (keep) {
           if (hit) range = { startMs: Math.max(0, found.startMs - PAD_MS), endMs: found.endMs + PAD_MS };
           await describe(dataDir, whole, { set: told, ...(range && { suggested: range }) });
@@ -116,6 +141,7 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
       } catch (e) {
         const code = e.code && typeof e.code === 'string' ? e.code : 'UNKNOWN';
         log('warn', 'set_clip_failed', { cameraId, code, message: e.message });
+        await describeAngles({ ...set, found: 0 });
         broadcast({ type: 'setClip', cameraId, key, code });
       } finally { release(); }
     };
@@ -126,7 +152,7 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
     const toMs = now(), key = String(msg.key ?? '').slice(0, 40);
     const label = typeof msg.label === 'string' ? msg.label.trim().slice(0, 80) : '';
     const reps = Number.isInteger(msg.reps) && msg.reps > 0 && msg.reps <= 100 ? msg.reps : undefined;
-    const search = run({ cameraId: msg.cameraId, key, label, sinceMs: Number(msg.sinceMs), reps, keep: msg.keep === true, by: cleanBy(msg.by) }, toMs);
+    const search = run({ cameraId: msg.cameraId, cameraIds: msg.cameraIds ?? [], key, label, sinceMs: Number(msg.sinceMs), reps, keep: msg.keep === true, by: cleanBy(msg.by) }, toMs);
     chain = chain.then(search);
     return chain;
   };
