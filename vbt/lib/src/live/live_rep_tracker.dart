@@ -85,6 +85,11 @@ class LiveRepTracker {
   double _max = double.negativeInfinity, _min = double.infinity;
   int _maxT = 0, _minT = 0;
 
+  /// Last time the height was within [_plateauEps] of the top: where a descent
+  /// starts. The top itself may be seconds earlier (holding the bar).
+  int _leftTopT = 0;
+  static const _plateauEps = 0.05;
+
   /// Height and time of the last real progress up: the smoothed signal keeps
   /// creeping towards its plateau, so a new max only counts past [_stallEps].
   double _stallH = double.negativeInfinity;
@@ -132,7 +137,7 @@ class LiveRepTracker {
       case _State.idle:
         _track(tMs, h);
         if (h <= _max - d) {
-          _startEccentric(_maxT, _max, tMs, h);
+          _startEccentric(_leftTopT, _max, tMs, h);
         } else if (h >= _min + d) {
           // Started from the bottom (a deadlift off the floor).
           _topRef = null;
@@ -154,6 +159,7 @@ class LiveRepTracker {
           _stallH = h;
           _stallT = tMs;
         }
+        _markTop(tMs, h);
         final bottomH = _bottomH!;
         final ref = _topRef ?? (_bestRom == null ? null : bottomH + _bestRom!);
         if (!_midSent && ref != null && h >= bottomH + (ref - bottomH) * 0.45) {
@@ -174,7 +180,7 @@ class LiveRepTracker {
         if (h <= _max - d) {
           // Went back down without a pause at the top.
           out.add(_top(tMs));
-          _startEccentric(_maxT, _max, tMs, h);
+          _startEccentric(_leftTopT, _max, tMs, h);
         } else if (rose >= d && nearTop && tMs - _stallT >= stallMs) {
           out.add(_top(tMs));
           _state = _State.top;
@@ -190,7 +196,8 @@ class LiveRepTracker {
           _min = h;
           _minT = tMs;
         }
-        if (h <= _max - d) _startEccentric(_maxT, _max, tMs, h);
+        _markTop(tMs, h);
+        if (h <= _max - d) _startEccentric(_leftTopT, _max, tMs, h);
     }
     return out;
   }
@@ -204,6 +211,11 @@ class LiveRepTracker {
       _min = h;
       _minT = tMs;
     }
+    _markTop(tMs, h);
+  }
+
+  void _markTop(int tMs, double h) {
+    if (h >= _max - _plateauEps) _leftTopT = tMs;
   }
 
   void _startEccentric(int fromMs, double fromH, int tMs, double h) {

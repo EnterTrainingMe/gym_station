@@ -119,6 +119,7 @@ class LiveCoachEngine {
     this.settleMs = 1200,
     this.stillTolerance = 0.15,
     bool armAtStart = false,
+    this.onDebug,
   }) : _armNext = armAtStart,
        _extractor = LivePoseFeatureExtractor(aspectRatio: aspectRatio),
        _rules = [
@@ -130,8 +131,19 @@ class LiveCoachEngine {
   static LiveRepTracker _newTracker(LiveLift lift) =>
       LiveRepTracker(initialDelta: lift == LiveLift.squat ? 0.25 : 0.2);
 
+  /// Why the engine did what it did (armed, rep refused, cue held back...),
+  /// for the debug trail of a real set. `f` = frame time.
+  void Function(String event, Map<String, Object?> data)? onDebug;
+
+  void _debug(String event, int tMs, [Map<String, Object?> data = const {}]) =>
+      onDebug?.call(event, {'f': tMs, ...data});
+
+  static double? _r(double? v) =>
+      v == null ? null : (v * 1000).roundToDouble() / 1000;
+
   final LiveLift lift;
   final List<LiveCueRule> _rules;
+  List<LiveCueRule> get rules => _rules;
   final int viewProbeFrames;
   final int minGapMs;
 
@@ -187,6 +199,9 @@ class LiveCoachEngine {
 
   /// Reps that fit the set's pattern (setup movements don't count).
   int get reps => _kept.length;
+
+  /// Two alike reps were seen: the set is under way.
+  bool get setUnderWay => _patternLocked;
   List<LiveView> get supportedViews => [
     for (final v in LiveView.values)
       if (_rules.any((r) => r.view == v)) v,
@@ -200,10 +215,30 @@ class LiveCoachEngine {
     if (_buffer.length > 90) _buffer.removeAt(0);
 
     final out = <LiveCoachSignal>[];
-    if (_armedAtMs == null) {
+    if (!_waiting && _stillSettingUp(f)) {
+      _waiting = true;
+      _extractor.release();
+      // Measured with the old yardstick: stillness starts over.
+      _buffer.clear();
+      return out;
+    }
+    if (_waiting) {
       if (!_armNext && !_settled(f)) return out;
+      _forgetSetup();
+      _waiting = false;
+      _armedByAthlete = _armNext;
       _armNext = false;
       _armedAtMs = f.tMs;
+      _extractor.hold();
+      _armedSize = _extractor.recentSize;
+      _armedX = f.centerX;
+      _movedSinceMs = null;
+      _debug('armed', f.tMs, {
+        'by': _armedByAthlete ? 'athlete' : 'posture',
+        'size': _r(_armedSize),
+        'x': _r(_armedX),
+        'lean': _r(f.values[LiveMetric.torsoLean]),
+      });
       out.add(LiveArmedSignal(f.tMs));
     }
     if (_view == null) _probeView(f, out);
@@ -218,6 +253,12 @@ class LiveCoachEngine {
         }
         out.add(LiveRepSignal(_kept.length));
         final start = e.eccentricStartMs ?? e.bottomMs;
+        _debug('rep', f.tMs, {
+          'rep': e.rep,
+          'rom': _r(e.rom),
+          'startMs': start,
+          'endMs': e.atMs,
+        });
         if (start != null) {
           repTimes.add((rep: e.rep, startMs: start, endMs: e.atMs));
         }
@@ -238,6 +279,10 @@ class LiveCoachEngine {
   bool _acceptRep(LiveRepEvent e) {
     final rom = e.rom;
     if (rom == null) return true;
+    if (rom < _minRom) {
+      _debug('repRefused', e.tMs, {'why': 'small', 'rom': _r(rom)});
+      return false;
+    }
     final start = e.eccentricStartMs ?? e.bottomMs ?? e.atMs;
     final rec = _RepRecord(
       rep: e.rep,
@@ -247,6 +292,11 @@ class LiveCoachEngine {
     if (_patternLocked) {
       final ratio = rom / _patternRom;
       if (ratio < _strayLow || ratio > _strayHigh) {
+        _debug('repRefused', e.tMs, {
+          'why': 'unlikeTheSet',
+          'rom': _r(rom),
+          'ratio': _r(ratio),
+        });
         _tracker.calibrate(_patternRom);
         return false;
       }
@@ -268,6 +318,7 @@ class LiveCoachEngine {
         ..clear()
         ..addAll(_kept.take(_kept.length - 1).map((r) => r.rom));
       _patternLocked = true;
+      _debug('setUnderWay', e.tMs, {'dropped': dropped.toList()});
     }
     _tracker.calibrate(_patternRom);
     return true;
@@ -279,6 +330,10 @@ class LiveCoachEngine {
     return sorted[sorted.length ~/ 2];
   }
 
+  /// Torso lengths. 2026-12-19, 35 real sets: real reps 0.35-1.05; setup
+  /// movements and lost wrists mostly below this.
+  static const _minRom = 0.3;
+
   /// A rep outside this share of the pattern's range is not part of the set.
   static const _strayLow = 0.5;
   static const _strayHigh = 1.7;
@@ -287,9 +342,56 @@ class LiveCoachEngine {
   /// or the end of the countdown): everything seen so far is setup. State is
   /// reset and the coach arms on the next frame, whatever the posture.
   void markStart() {
-    _tracker = _newTracker(lift);
+    _forgetSetup();
+    _extractor.release();
+    _waiting = true;
     _armNext = true;
     _armedAtMs = null;
+    cues.clear();
+  }
+
+  /// Armed too early: before the set's reps are established, the athlete's
+  /// size on screen changed a lot or they moved sideways, for ~1 s. Nobody
+  /// does that mid-set: they are still walking to the bar.
+  bool _stillSettingUp(LivePoseFeatures f) {
+    final size = _extractor.recentSize, armedSize = _armedSize;
+    if (_armedByAthlete ||
+        _patternLocked ||
+        size == null ||
+        armedSize == null) {
+      return false;
+    }
+    final ratio = size / armedSize;
+    final x = f.centerX, armedX = _armedX;
+    final moved =
+        ratio < 0.65 ||
+        ratio > 1.5 ||
+        (x != null && armedX != null && (x - armedX).abs() > 1);
+    if (!moved) {
+      _movedSinceMs = null;
+      return false;
+    }
+    if (f.tMs - (_movedSinceMs ??= f.tMs) < 1500) return false;
+    _debug('armedTooEarly', f.tMs, {
+      'sizeRatio': _r(ratio),
+      'movedX': x == null || armedX == null ? null : _r(x - armedX),
+      'repsDropped': _kept.length,
+    });
+    return true;
+  }
+
+  bool _armedByAthlete = false;
+  double? _armedSize;
+  double? _armedX;
+  int? _movedSinceMs;
+
+  /// Not watching: before the athlete is set, or again after arming too early.
+  bool _waiting = true;
+
+  /// Clears what was seen before this (re)start, so walking away after the set
+  /// loses nothing. Cues already said are kept.
+  void _forgetSetup() {
+    _tracker = _newTracker(lift);
     _view = null;
     _active = const [];
     _probed = 0;
@@ -308,7 +410,6 @@ class LiveCoachEngine {
     _rejected = 0;
     measures.clear();
     repTimes.clear();
-    cues.clear();
   }
 
   /// Drops a height that jumped more than [_maxJump] torso lengths since the
@@ -400,6 +501,11 @@ class LiveCoachEngine {
         ? LiveDetectedView.front
         : LiveDetectedView.oblique;
     _view = view;
+    _debug('view', f.tMs, {
+      'view': view.name,
+      'shoulderWidth': _r(median),
+      'anklesSeen': _r(_anklesSeen / _probed),
+    });
     final wanted = view == LiveDetectedView.front
         ? LiveView.front
         : LiveView.side;
@@ -445,9 +551,26 @@ class LiveCoachEngine {
       );
       _streak[rule.id] = faulted ? (_streak[rule.id] ?? 0) + 1 : 0;
       if (rule.experimental) continue;
-      if (!faulted || _streak[rule.id]! < rule.minReps) continue;
+      if (!faulted) continue;
       final last = _lastFired[rule.id];
-      if (last != null && e.tMs - last < rule.cooldownMs) continue;
+      // Until a full rep was seen, this may still be the setup (a squat down to
+      // the bar), unless the athlete said they were set.
+      final held = _kept.isEmpty && !_armedByAthlete
+          ? 'noRepYet'
+          : _streak[rule.id]! < rule.minReps
+          ? 'minReps'
+          : last != null && e.tMs - last < rule.cooldownMs
+          ? 'cooldown'
+          : null;
+      if (held != null) {
+        _debug('cueHeld', e.tMs, {
+          'rule': rule.id,
+          'rep': e.rep,
+          'value': _r(value),
+          'why': held,
+        });
+        continue;
+      }
       final excess =
           (value - rule.threshold).abs() / math.max(rule.threshold.abs(), 1);
       candidates.add((rule: rule, value: value, excess: excess));

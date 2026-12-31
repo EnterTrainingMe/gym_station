@@ -1,6 +1,8 @@
 import { mkdir, writeFile, readFile, appendFile, rm, statfs, readdir } from 'node:fs/promises';
 import { ActivityTracker, hintScale } from './activity.mjs';
 import { startWatcher } from './watcher.mjs';
+import { Rests } from './rests.mjs';
+import { emptyUntil } from './presence.mjs';
 import { sweepAutoClips } from './cleanup.mjs';
 import { restreamUrl } from '../live/go2rtc.mjs';
 import { cutFrom } from '../clips/clips.mjs';
@@ -21,16 +23,17 @@ const inGb = (bytes) => Math.round(bytes / GB * 10) / 10;
 const freeBytesOf = async (dir) => { const f = await statfs(dir).catch(() => null); return f ? f.bavail * f.bsize : Infinity; };
 
 /**
- * The session = "the station watches the camera(s) for me": keypoints of the WHOLE session (piped to the pose worker) and
+ * The session = "the station watches the camera(s) on the screen for me" ([onScreen], ids): keypoints of the WHOLE session (piped to the pose worker) and
  * video for the parts where something moved only, cut straight from the ring buffer when the movement is over. Rest is never stored.
  * Everything is kept under data/sessions/<id>/ (events.jsonl = motion per second, set info, cuts; <camera>/kp_*.jsonl.gz).
  */
-export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, onStop = () => {}, cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, free: freeBytes = () => freeBytesOf(dataDir), now = Date.now }) {
+export function createSessions({ dataDir, manager, broadcast = () => {}, phones = () => 1, onClip = () => {}, onKeypoints = () => {}, makeRoom = async () => 0, onStop = () => {}, onScreen = () => manager.list().map((c) => c.id), cut = cutFrom(manager), watch = startWatcher, source = restreamUrl, free: freeBytes = () => freeBytesOf(dataDir), now = Date.now }) {
   const root = `${dataDir}/sessions`;
   let stoppedWhy = null;     // why the last session stopped (or could not start) without the user asking
   let eventId = null;        // the competition running: longer session, and what it cuts belongs to that event
   let s = null;              // {id, startedAt, cams: Map(cameraId -> {tracker, watcher}), warnings: Set, manual: [], open: Map, restEndsAt, queue: [], chain, timer, lowDisk, noPhoneSince}
 
+  const rests = new Rests();
   const people = new Map();  // user id -> last time their phone said something
   const shared = () => [...people.values()].filter((at) => now() - at < PEOPLE_MS).length > 1;
 
@@ -60,9 +63,10 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   };
 
   function enqueueCut(cameraId, iv) {
-    const sess = s;
+    const sess = s, looks = [...sess.cams.get(cameraId).track.frames]; // now: the camera may be gone when its turn comes
     sess.chain = sess.chain.then(async () => {
-      const fromMs = iv.fromS * 1000, toMs = Math.min(iv.toS * 1000, now());
+      let fromMs = iv.fromS * 1000;
+      const toMs = Math.min(iv.toS * 1000, now());
       const mine = [...sess.manual, ...[...sess.open].map(([cam, from]) => ({ cameraId: cam, from, to: now() }))];
       // [exact] = one lifter's set on a shared platform: only that set is covered, what goes beyond it may be somebody else's.
       const covers = (m) => (m.exact ? m.from - MANUAL_SLACK_MS <= fromMs && m.to + MANUAL_SLACK_MS >= toMs : m.from - MANUAL_SLACK_MS < toMs && m.to + MANUAL_SLACK_MS > fromMs);
@@ -70,6 +74,11 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
         sess.queue.push(JSON.stringify({ t: now(), type: 'skip', cameraId, why: 'recorded by hand', fromMs, toMs }));
         return; // the phone's own clip of that set exists: no duplicate
       }
+      const skip = (why) => sess.queue.push(JSON.stringify({ t: now(), type: 'skip', cameraId, why, fromMs, toMs }));
+      const useful = shared() || eventId ? { fromMs, toMs } : rests.outside(fromMs, toMs); // somebody else lifts during my rest
+      if (!useful) return void skip('resting');
+      fromMs = emptyUntil(looks, useful.fromMs, toMs);
+      if (fromMs >= toMs) return void skip('nobody seen');
       if (sess.lowDisk) { sess.queue.push(JSON.stringify({ t: now(), type: 'skip', cameraId, why: 'disk low', fromMs, toMs })); return; }
       try {
         const clipId = await cut(dataDir, cameraId, fromMs, toMs, { auto: true, sessionId: sess.id, activeS: iv.activeS, ...(eventId && { lift: { eventId } }) });
@@ -90,7 +99,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
       cameraId: c.id, source: source(c.id), poseDir: `${root}/${s.id}/${c.id}`,
       onKeypoints: (frame, aspect) => {
         onKeypoints(c.id, frame, aspect);
-        if (!frame.p || frame.t - (track.frames.at(-1)?.t ?? 0) < TRACK_STEP_MS) return;
+        if (frame.t - (track.frames.at(-1)?.t ?? 0) < TRACK_STEP_MS) return;
         track.aspect = aspect;
         track.frames.push(frame);
         while (track.frames[0].t < frame.t - TRACK_MS) track.frames.shift();
@@ -108,10 +117,10 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
   }
 
   const syncCameras = () => {
-    const ids = new Set(manager.list().map((c) => c.id));
+    const shown = onScreen(), wanted = manager.list().filter((c) => shown.includes(c.id)), ids = new Set(wanted.map((c) => c.id));
     let changed = false;
-    for (const c of manager.list()) if (!s.cams.has(c.id)) { addCamera(c); changed = true; }
-    for (const [id, cam] of s.cams) if (!ids.has(id)) { cam.watcher.stop(); s.cams.delete(id); ev({ type: 'camera', cameraId: id, on: false }); changed = true; }
+    for (const c of wanted) if (!s.cams.has(c.id)) { addCamera(c); changed = true; }
+    for (const [id, cam] of s.cams) if (!ids.has(id)) { cam.watcher.stop(); for (const iv of cam.tracker.flush()) enqueueCut(id, iv); s.cams.delete(id); ev({ type: 'camera', cameraId: id, on: false }); changed = true; }
     return changed;
   };
 
@@ -156,6 +165,7 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
     const sess = s;
     if (!sess) return info();
     clearInterval(sess.timer);
+    sess.stopping = true; // a screen change while the last cuts finish starts no camera
     for (const [cameraId, cam] of sess.cams) { cam.watcher.stop(); for (const iv of cam.tracker.flush()) enqueueCut(cameraId, iv); }
     await sess.chain; // the last cuts finish before we say goodbye
     sess.queue.push(JSON.stringify({ t: now(), type: 'stop', why }));
@@ -181,10 +191,14 @@ export function createSessions({ dataDir, manager, broadcast = () => {}, phones 
 
   return {
     info, start, stop, resume, activeId: () => s?.id ?? null, watching: (cameraId) => !!s?.cams.has(cameraId),
-    /** What each camera saw of people between two moments: [{cameraId, aspect, frames: [{t, p}]}]. */
-    tracks: (fromMs, toMs) => [...(s?.cams ?? [])].map(([cameraId, { track }]) => ({ cameraId, aspect: track.aspect, frames: track.frames.filter((f) => f.t >= fromMs && f.t <= toMs) })).filter((t) => t.frames.length),
+    /** The screen shows other cameras: those are watched from now on. */
+    screenChanged() { if (s && !s.stopping && syncCameras()) announce(); },
+    /** The earliest moment a set done at [doneMs] by that person can have begun (30 s before the end of the rest), or null. */
+    earliestStart: (by, doneMs) => rests.earliestStart(by, doneMs),
+    /** What each camera saw of people between two moments: [{cameraId, aspect, frames: [{t, p}], emptyUntilMs}] (see emptyUntil). */
+    tracks: (fromMs, toMs) => [...(s?.cams ?? [])].map(([cameraId, { track }]) => ({ cameraId, aspect: track.aspect, frames: track.frames.filter((f) => f.p && f.t >= fromMs && f.t <= toMs), emptyUntilMs: emptyUntil(track.frames, fromMs, toMs) })),
     noteEvent(id) { eventId = id ?? null; },
-    noteSetInfo(i) { if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
+    noteSetInfo(i) { rests.note(i, now()); if (!s) return; s.restEndsAt = i?.restEndsAt; ev({ type: 'setInfo', info: i && { exercise: i.exercise, set: i.set, weight: i.weight, reps: i.reps, rpe: i.rpe, restEndsAt: i.restEndsAt } }); },
     shared,
     /** Somebody's phone spoke ({id, name}): two people = a shared platform. */
     notePerson(by) {

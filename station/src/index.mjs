@@ -72,14 +72,16 @@ const uploads = createUploads({ dataDir: DATA, broadcast: (m) => hub.broadcast(m
 const measureClip = (clipId) => analysis.enqueue(clipId);
 // The live rep counter (+ phases, one generic spoken line): fed by the session's pose worker, shown on the screen and the phones.
 const coach = await createLiveCoach({ dataDir: DATA, broadcast: (m) => hub.broadcast(m), say: (text, lang) => countdown.say(text, lang) });
-const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim, onStop: (why) => live.stop(why) });
+const sessions = createSessions({ dataDir: DATA, manager, onKeypoints: coach.feed, broadcast: (m) => hub.broadcast(m), phones: () => hub.phones?.() ?? 1, onClip: measureClip, makeRoom: archive.trim, onStop: (why) => live.stop(why),
+  onScreen: () => { const ids = handler.activeCameras(); return ids.length ? ids : manager.list().map((c) => c.id); } });
 archive.setEnabled((cameraId) => sessions.activeId() !== null && (cameraId === undefined || sessions.watching(cameraId))); // the whole session is archived, today only
 // A set marked done in the app: its clip is found by the reps, no Record button.
-const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip, tracks: sessions.tracks, shared: sessions.shared,
+const setClips = createSetClips({ dataDir: DATA, manager, broadcast: (m) => hub.broadcast(m), onClip: measureClip, tracks: sessions.tracks, earliestStart: sessions.earliestStart, shared: sessions.shared,
   onCut: (cameraId, from, to, how) => { sessions.noteManual(cameraId, 'start', from); sessions.noteManual(cameraId, 'stop', to, how); } });
 const handler = makeHandler(DATA, manager, {
   onSetDone: (msg) => { sessions.notePerson(cleanBy(msg.by)); return setClips(msg); },
   onSetInfo: (info) => { sessions.notePerson(info?.by); live.noteSetInfo(info); sessions.noteSetInfo(info); coach.noteSetInfo(info); countdown.schedule(info).catch((e) => log('warn', 'countdown_failed', { message: e.message })); },
+  onScreen: sessions.screenChanged,
   onManual: (cameraId, phase) => sessions.noteManual(cameraId, phase),
   onClip: measureClip,
   onEvent: (event) => { sessions.noteEvent(event?.id); live.noteEvent(event); if (!event) { archive.show(); live.hide('private', false); live.hide('lift', false); } },

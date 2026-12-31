@@ -62,6 +62,21 @@ class PoseFrame {
     return PosePoint(values[i], values[i + 1], values[i + 2]);
   }
 
+  /// The same points with x in image heights, like y. Points are stored in
+  /// 0..1 of each side of the picture: in a portrait frame an x unit is shorter
+  /// than a y unit, so any angle or slanted distance needs this first.
+  /// [aspectRatio] = picture width / height; null = unknown, left as is.
+  PoseFrame isotropic(double? aspectRatio) {
+    if (aspectRatio == null || aspectRatio == 1) return this;
+    return PoseFrame(
+      tMs: tMs,
+      values: [
+        for (final (i, v) in values.indexed)
+          i % PoseLandmarkIndex.valuesPerLandmark == 0 ? v * aspectRatio : v,
+      ],
+    );
+  }
+
   factory PoseFrame.fromJson(Map<String, dynamic> json) => PoseFrame(
     tMs: (json['t'] as num).toInt(),
     values: (json['p'] as List).map((v) => (v as num).toDouble()).toList(),
@@ -132,6 +147,9 @@ class PoseRep {
     this.hipBelowKneeTorso,
     this.kneeAsymmetryDeg,
     this.barTiltTorso,
+    this.firstMoveMs,
+    this.turnPauseMs,
+    this.secondMoveMs,
   });
 
   final int startMs;
@@ -172,8 +190,16 @@ class PoseRep {
   final double? kneeAsymmetryDeg;
   final double? barTiltTorso;
 
-  int get firstPhaseMs => turnMs - startMs;
-  int get secondPhaseMs => endMs - turnMs;
+  /// The tempo: time really moving in each half, and standing still at the
+  /// reversal between them. [startMs], [turnMs] and [endMs] are only where the
+  /// signal peaked, anywhere inside a hold. Null on analyses made before
+  /// 2026-12-31.
+  final int? firstMoveMs;
+  final int? turnPauseMs;
+  final int? secondMoveMs;
+
+  int get firstPhaseMs => firstMoveMs ?? turnMs - startMs;
+  int get secondPhaseMs => secondMoveMs ?? endMs - turnMs;
   int get durationMs => endMs - startMs;
 
   factory PoseRep.fromJson(Map<String, dynamic> json) => PoseRep(
@@ -196,6 +222,9 @@ class PoseRep {
     hipBelowKneeTorso: (json['hipBelowKneeTorso'] as num?)?.toDouble(),
     kneeAsymmetryDeg: (json['kneeAsymmetryDeg'] as num?)?.toDouble(),
     barTiltTorso: (json['barTiltTorso'] as num?)?.toDouble(),
+    firstMoveMs: (json['firstMoveMs'] as num?)?.toInt(),
+    turnPauseMs: (json['turnPauseMs'] as num?)?.toInt(),
+    secondMoveMs: (json['secondMoveMs'] as num?)?.toInt(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -214,6 +243,9 @@ class PoseRep {
     'hipBelowKneeTorso': ?hipBelowKneeTorso,
     'kneeAsymmetryDeg': ?kneeAsymmetryDeg,
     'barTiltTorso': ?barTiltTorso,
+    'firstMoveMs': ?firstMoveMs,
+    'turnPauseMs': ?turnPauseMs,
+    'secondMoveMs': ?secondMoveMs,
   };
 }
 
@@ -233,6 +265,7 @@ class PoseSummary {
     this.durationMs = 0,
     this.detectedFrames = 0,
     this.analyzer,
+    this.aspectRatio,
   });
 
   final List<PoseRep> reps;
@@ -276,6 +309,11 @@ class PoseSummary {
   /// `seeded`...), for diagnosis. Small scalars only; never sent to the LLM.
   final Map<String, Object?>? analyzer;
 
+  /// Width / height of the picture these numbers were corrected for. Null on
+  /// analyses made before 2026-12-29: their angles are skewed (a real 120° can
+  /// read 94° in portrait).
+  final double? aspectRatio;
+
   PoseSummary withAnalyzer(Map<String, Object?> analyzer) => PoseSummary(
     reps: reps,
     trackedPoint: trackedPoint,
@@ -288,6 +326,7 @@ class PoseSummary {
     durationMs: durationMs,
     detectedFrames: detectedFrames,
     analyzer: analyzer,
+    aspectRatio: aspectRatio,
   );
 
   factory PoseSummary.fromJson(Map<String, dynamic> json) => PoseSummary(
@@ -309,6 +348,7 @@ class PoseSummary {
     durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
     detectedFrames: (json['detectedFrames'] as num?)?.toInt() ?? 0,
     analyzer: (json['analyzer'] as Map?)?.cast<String, Object?>(),
+    aspectRatio: (json['aspectRatio'] as num?)?.toDouble(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -323,6 +363,7 @@ class PoseSummary {
     'durationMs': durationMs,
     'detectedFrames': detectedFrames,
     'analyzer': ?analyzer,
+    'aspectRatio': ?aspectRatio,
   };
 
   /// How much slower the last rep's upward half was than the first's (%), the
@@ -464,6 +505,9 @@ class PoseSummary {
             },
             if (!noisy) ...{
               'firstPhaseSeconds': (reps[i].firstPhaseMs / 1000).roundTo(1),
+              'pauseBetweenPhasesSeconds': ?(reps[i].turnPauseMs == null
+                  ? null
+                  : (reps[i].turnPauseMs! / 1000).roundTo(1)),
               'secondPhaseSeconds': (reps[i].secondPhaseMs / 1000).roundTo(1),
             },
             'anglesAtLowestPoint': ?reps[i].anglesAtLowest?.toJson(),

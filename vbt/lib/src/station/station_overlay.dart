@@ -53,7 +53,9 @@ Map<String, Object?>? stationPoseMeasuresJson(
   int trimOffsetMs = 0,
   int maxPoints = 400,
 }) {
-  final frames = analysis.frames;
+  final frames = [
+    for (final f in analysis.frames) f.isotropic(analysis.summary.aspectRatio),
+  ];
   final torso = PoseMetrics.medianTorsoLength(frames);
   if (frames.length < 3 || torso == null) return null;
   final y = PoseSignal.smooth([
@@ -124,7 +126,9 @@ Map<String, Object?> stationOverlayJson({
   final frames = pose?.frames ?? const <PoseFrame>[];
   final stride = math.max(1, (frames.length / maxFrames).ceil());
   final start = durationMs == null ? (m?['startS']) : offsetMs / 1000;
-  final end = durationMs == null ? (m?['endS']) : (offsetMs + durationMs) / 1000;
+  final end = durationMs == null
+      ? (m?['endS'])
+      : (offsetMs + durationMs) / 1000;
   return {
     if (withRange && start != null && end != null)
       'range': {'start': start, 'end': end},

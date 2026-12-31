@@ -38,7 +38,8 @@ Future<void> main(List<String> args) async {
   var count = 0, lastMs = 0, trackMs = 0;
   final track = Stopwatch();
   await for (final chunk in stdin) {
-    if (session.isDone) continue; // read on: the decoder must not block on a full pipe
+    if (session.isDone)
+      continue; // read on: the decoder must not block on a full pipe
     buffer.add(chunk);
     if (buffer.length < size) continue;
     final bytes = buffer.takeBytes();
@@ -77,7 +78,11 @@ Future<void> main(List<String> args) async {
           version: PoseAnalysis.currentVersion,
           sampleIntervalMs: 100,
           frames: frames,
-          summary: PoseMetrics.summarize(frames, durationMs: lastMs),
+          summary: PoseMetrics.summarize(
+            frames,
+            durationMs: lastMs,
+            aspectRatio: width / height,
+          ),
         );
   final bar = result.analysis;
   stdout.write(

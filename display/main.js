@@ -88,13 +88,12 @@ function showOnAir(b) {
   el.textContent = b.hidden ? `LIVE paused · ${where}` : `● LIVE · ${where}`;
 }
 
-// Always visible while the station watches the camera on its own (keypoints of everything, video of the sets).
+// The red dot on each camera being saved; the badge only when something is wrong.
 function showSession() {
   const b = document.getElementById('sessionbadge');
-  b.hidden = !session.on;
-  const { text, warn, saving } = sessionText(session, cameras);
+  const { text, saving } = sessionText(session, cameras);
   markSaving(saving);
-  b.classList.toggle('warn', warn);
+  b.hidden = !session.on || !text;
   b.textContent = text;
 }
 

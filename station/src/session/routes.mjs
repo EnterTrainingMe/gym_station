@@ -21,7 +21,7 @@ export const sessionRoutes = ({ dataDir, sessions, isAuthorized }) => async (req
     if (req.method === 'GET') return json(res, 200, sessions.info()), true;
     if (req.method === 'POST') {
       const body = await readJson(req);
-      if (body.on === undefined && body.cameras !== undefined) return json(res, 200, sessions.info()), true; // an older app's camera pick: every camera is watched now
+      if (body.on === undefined && body.cameras !== undefined) return json(res, 200, sessions.info()), true; // an older app's camera pick: the cameras on the screen are watched now
       if (typeof body.on !== 'boolean') throw new StationError('UNKNOWN', 'on must be true or false');
       return json(res, 200, body.on ? await sessions.start() : await sessions.stop('user')), true;
     }

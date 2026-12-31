@@ -146,7 +146,15 @@ class BarSpeedSession {
       return;
     }
     if (pose != null && _frames % _keepStride == 0) {
-      _kept.add(frame);
+      // Same pixels, without the half-size copies the trackers cached on it.
+      _kept.add(
+        GrayFrame(
+          tMs: frame.tMs,
+          width: frame.width,
+          height: frame.height,
+          pixels: frame.pixels,
+        ),
+      );
       if (_kept.length > _maxKept) {
         for (var k = _kept.length - 1; k >= 0; k -= 2) {
           _kept.removeAt(k);
@@ -592,7 +600,7 @@ class BarSpeedSession {
     // compared and the one closest to it wins; order breaks ties. Never forced
     // to it: a logged count can be wrong, a rep can fail.
     final expected = _manual || (expectedReps ?? 0) <= 0 ? null : expectedReps;
-    final poseReps = _manual || pose == null ? null : _poseRepCount(pose);
+    final poseReps = _manual || pose == null ? null : _poseRepCount(pose, _height == 0 ? null : _width / _height);
     final references = {?expected, ?poseReps};
     int gap(BarSpeedAnalysis a) => references.isEmpty
         ? 0
@@ -704,11 +712,12 @@ class BarSpeedSession {
 
   /// Reps the keypoints count over the set (the "angles & tempo" count), or
   /// null when they find none.
-  static int? _poseRepCount(List<PoseFrame> frames) {
+  static int? _poseRepCount(List<PoseFrame> frames, double? aspectRatio) {
     if (frames.length < 3) return null;
     final n = PoseMetrics.summarize(
       frames,
       durationMs: frames.last.tMs - frames.first.tMs,
+      aspectRatio: aspectRatio,
     ).reps.length;
     return n == 0 ? null : n;
   }

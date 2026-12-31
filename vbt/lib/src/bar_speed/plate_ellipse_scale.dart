@@ -229,6 +229,14 @@ abstract final class PlateEllipseScale {
     return refined;
   }
 
+  static final _rim = [
+    for (var i = 0; i < _rimPoints; i++)
+      (
+        math.cos(2 * math.pi * i / _rimPoints),
+        math.sin(2 * math.pi * i / _rimPoints),
+      ),
+  ];
+
   static PlateEllipse? _score(
     StabilisedEdges e,
     double cx,
@@ -240,8 +248,9 @@ abstract final class PlateEllipseScale {
     var sum = 0.0;
     var hits = 0;
     for (var i = 0; i < _rimPoints; i++) {
-      final t = 2 * math.pi * i / _rimPoints;
-      final c = math.cos(t), s = math.sin(t);
+      // Too few edges left to reach [minCoverage]: most places.
+      if (hits + _rimPoints - i < minCoverage * _rimPoints) return null;
+      final (c, s) = _rim[i];
       final x = cx + a * c, y = cy + b * s;
       // Outward normal of the ellipse at that point.
       var nx = c / a, ny = s / b;

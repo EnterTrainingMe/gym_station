@@ -30,12 +30,19 @@ abstract final class PoseMetrics {
   /// At most this many stills go to the LLM (image tokens are the cost).
   static const maxKeyFrames = 4;
 
+  /// [aspectRatio] = picture width / height, see [PoseFrame.isotropic].
   static PoseSummary summarize(
-    List<PoseFrame> frames, {
+    List<PoseFrame> raw, {
     required int durationMs,
+    double? aspectRatio,
   }) {
+    final frames = [for (final f in raw) f.isotropic(aspectRatio)];
     if (frames.length < 3) {
-      return PoseSummary(durationMs: durationMs, detectedFrames: frames.length);
+      return PoseSummary(
+        durationMs: durationMs,
+        detectedFrames: frames.length,
+        aspectRatio: aspectRatio,
+      );
     }
 
     final torso = medianTorsoLength(frames);
@@ -80,6 +87,7 @@ abstract final class PoseMetrics {
       keyFrames: selectKeyFrames(reps, durationMs: durationMs),
       durationMs: durationMs,
       detectedFrames: frames.length,
+      aspectRatio: aspectRatio,
     );
   }
 
@@ -176,7 +184,8 @@ abstract final class PoseMetrics {
   /// Two stills closer than this show the same moment.
   static const _keyFrameGapMs = 300;
 
-  /// Interior angle at [b] formed by [a]-[b]-[c], in degrees (0..180).
+  /// Interior angle at [b] formed by [a]-[b]-[c], in degrees (0..180). Points
+  /// of a [PoseFrame.isotropic] frame, else the angle is skewed.
   static double angleDegrees(PosePoint a, PosePoint b, PosePoint c) {
     final v1x = a.x - b.x, v1y = a.y - b.y;
     final v2x = c.x - b.x, v2y = c.y - b.y;
@@ -188,7 +197,8 @@ abstract final class PoseMetrics {
   }
 
   /// Angles of the [side] of the body in [frame]; a value is null when any of
-  /// its joints is below [minVisibility].
+  /// its joints is below [minVisibility]. [frame] must be
+  /// [PoseFrame.isotropic].
   static PoseAngles anglesAt(PoseFrame frame, String? side) {
     final left = side != 'right';
     PosePoint p(int l, int r) => frame.point(left ? l : r);
@@ -580,6 +590,12 @@ abstract final class PoseMetrics {
       final lowest = trio.reduce((p, q) => signal[p] >= signal[q] ? p : q);
       final highest = trio.reduce((p, q) => signal[p] <= signal[q] ? p : q);
       final up = _upwardHalf(frames, signal, a, b, c, torso);
+      final travel = math.min(
+        (signal[a] - signal[b]).abs(),
+        (signal[c] - signal[b]).abs(),
+      );
+      final first = _moving(frames, signal, b, a, travel);
+      final second = _moving(frames, signal, b, c, travel);
       final lowestFrame = frames[lowest];
       reps.add(
         PoseRep(
@@ -600,10 +616,57 @@ abstract final class PoseMetrics {
           hipBelowKneeTorso: _hipBelowKnee(lowestFrame, side, torso),
           kneeAsymmetryDeg: frontal ? _kneeAsymmetry(lowestFrame) : null,
           barTiltTorso: frontal ? _wristTilt(lowestFrame, torso) : null,
+          firstMoveMs: first.endMs - first.startMs,
+          turnPauseMs: second.startMs - first.endMs,
+          secondMoveMs: second.endMs - second.startMs,
         ),
       );
     }
     return reps;
+  }
+
+  /// Share of the rep's travel counted as standing still at either end.
+  static const _holdZone = 0.07;
+
+  /// When the tracked point really moves between the reversal [turn] and the
+  /// outer turning point [outer] (before or after it): from hold to hold. The
+  /// zones are crossed at the half's own average speed. [travel] = the smaller
+  /// of the rep's two halves: walking the bar out or re-racking moves the outer
+  /// point further than the lift did.
+  static ({int startMs, int endMs}) _moving(
+    List<PoseFrame> frames,
+    List<double> signal,
+    int turn,
+    int outer,
+    double travel,
+  ) {
+    final from = math.min(turn, outer), to = math.max(turn, outer);
+    double done(int i) {
+      final fromTurn = (signal[i] - signal[turn]).abs() / travel;
+      return from == turn ? fromTurn : 1 - fromTurn;
+    }
+
+    double crossing(int i, double at) {
+      final d = done(i + 1) - done(i);
+      final f = d <= 0 ? 0.0 : ((at - done(i)) / d).clamp(0.0, 1.0);
+      return frames[i].tMs + f * (frames[i + 1].tMs - frames[i].tMs);
+    }
+
+    var leave = from;
+    for (var i = from; i < to; i++) {
+      if (done(i) <= _holdZone) leave = i;
+    }
+    var arrive = leave + 1;
+    while (arrive < to && done(arrive) < 1 - _holdZone) {
+      arrive++;
+    }
+    final start = crossing(leave, _holdZone);
+    final end = crossing(arrive - 1, 1 - _holdZone);
+    final zoneMs = (end - start) * _holdZone / (1 - 2 * _holdZone);
+    return (
+      startMs: math.max(start - zoneMs, frames[from].tMs).round(),
+      endMs: math.min(end + zoneMs, frames[to].tMs).round(),
+    );
   }
 
   /// The half of the rep where the tracked point rises on screen (the lift

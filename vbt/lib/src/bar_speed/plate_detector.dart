@@ -45,7 +45,7 @@ abstract final class PlateDetector {
   }) {
     var f = frame;
     while (f.width > workingWidth && f.width >= 2 * 64) {
-      f = f.halved();
+      f = f.half;
     }
     final w = f.width, h = f.height;
     final edges = _edges(f);
@@ -311,8 +311,17 @@ abstract final class PlateDetector {
         mag[i] = math.sqrt(gx * gx + gy * gy.toDouble());
       }
     }
-    final sorted = Float64List.fromList(mag)..sort();
-    final threshold = math.max(120.0, sorted[(sorted.length * 0.88).floor()]);
+    // 88th percentile by counting (a full-size frame is 230,000 values), to
+    // 1 gray level of gradient.
+    final counts = Int32List(1500);
+    for (var i = 0; i < mag.length; i++) {
+      counts[mag[i].toInt()]++;
+    }
+    var level = 0;
+    for (var left = (mag.length * 0.88).floor() - counts[0]; left >= 0;) {
+      left -= counts[++level];
+    }
+    final threshold = math.max(120.0, level.toDouble());
     final at = Int32List(w * h)..fillRange(0, w * h, -1);
     final xs = <int>[], ys = <int>[], dxs = <double>[], dys = <double>[];
     for (var i = 0; i < w * h; i++) {

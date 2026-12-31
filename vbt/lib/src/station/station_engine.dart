@@ -112,6 +112,7 @@ class StationEngine {
       'metrics': PoseMetrics.summarize(
         frames,
         durationMs: duration,
+        aspectRatio: (msg['aspect'] as num).toDouble(),
       ).reps.length,
       'setRange':
           SetRangeDetector.detect(

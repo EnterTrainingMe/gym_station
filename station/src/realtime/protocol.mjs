@@ -10,7 +10,7 @@ import { cleanPlayback, cleanPlayhead, cleanReport, cleanScreen, cleanSetInfo, d
 
 const HOLD_BEFORE_MS = 10_000; // the pre-roll and the segment it falls in
 
-export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate, onOffAir, onSetDone } = {}) {
+export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onEvent, onPrivate, onOffAir, onSetDone, onScreen } = {}) {
   const startedAt = new Map(); // cameraId -> {at: epoch ms of startSet, release: lets the ring forget that footage}
   let chosen = null; // what the phone put on the Pi screen; null = the first camera, live
   let setInfo = null;
@@ -23,12 +23,22 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
   let lastCamera = null;
   try { lastCamera = readFileSync(lastFile, 'utf8').trim(); } catch { /* first run */ }
   const choose = (s) => {
+    lastLive = liveOf(s).length ? liveOf(s) : activeCameras(); // before the screen changes
     chosen = s;
     const live = s.panes.find((p) => p.kind === 'live')?.cameraId;
     if (live && live !== lastCamera) { lastCamera = live; writeFile(lastFile, live, () => {}); }
+    onScreen?.();
   };
+  const liveOf = ({ panes, pip }) => [...new Set([...panes.filter((p) => p.kind === 'live').map((p) => p.cameraId), ...(pip ? [pip] : [])])];
+  let lastLive = [];
   // A camera added later, or removed while a pane shows it, must not leave the screen empty or pointing at nothing.
   const screen = () => (chosen?.panes.every((p) => p.kind === 'clip' || ids().includes(p.cameraId)) ? chosen : defaultScreen(ids().includes(lastCamera) ? lastCamera : ids()[0]));
+
+  /** The cameras in use: live on the screen, or the last ones that were while it only plays recordings. */
+  const activeCameras = () => {
+    const live = liveOf(screen());
+    return live.length ? live : lastLive.filter((id) => ids().includes(id));
+  };
 
   /** What a newly connected client must know at once (the display after a reload, a second phone). */
   const snapshot = () => [{ type: 'screen', ...screen() }, ...(setInfo ? [{ type: 'setInfo', info: setInfo }] : []), ...(event ? [{ type: 'event', event }] : []), ...(playhead.length ? [{ type: 'playhead', panes: playhead }] : []), ...[...startedAt.keys()].map((cameraId) => ({ type: 'recording', cameraId, on: true }))];
@@ -89,8 +99,8 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
     if (msg.type === 'offAir') return onOffAir?.(msg.why === 'lift' ? 'lift' : 'hand', msg.on === true);
     if (!manager.list().some((c) => c.id === msg.cameraId)) return all({ type: 'error', cameraId: msg.cameraId, code: 'UNKNOWN_CAMERA', error: `unknown cameraId ${msg.cameraId}` });
     if (msg.type === 'setDone') {
-      // The cameras the athlete sees on the screen, not the one the phone has selected (only used when no camera is shown).
-      const { panes, pip } = screen(), live = [...new Set([...panes.filter((p) => p.kind === 'live').map((p) => p.cameraId), ...(pip ? [pip] : [])])];
+      // The cameras the athlete sees on the screen, not the one the phone has selected (only used when none was ever shown).
+      const live = activeCameras();
       const cameraIds = live.filter((id) => !startedAt.has(id)), cameraId = !live.length || cameraIds.includes(msg.cameraId) ? msg.cameraId : cameraIds[0];
       // Recording by hand already covers the set; during an event nothing is cut without the athlete's consent.
       if (cameraId && !startedAt.has(cameraId) && !event) onSetDone?.({ ...msg, cameraIds, cameraId });
@@ -128,5 +138,5 @@ export function makeHandler(dataDir, manager, { onSetInfo, onManual, onClip, onE
       } finally { set.release(); }
     }
   }
-  return Object.assign(handle, { snapshot, display: () => display });
+  return Object.assign(handle, { snapshot, activeCameras, display: () => display });
 }

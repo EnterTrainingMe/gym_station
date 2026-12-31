@@ -165,3 +165,37 @@ test('the end of the session is told (the public page ends with it)', async () =
   await r.sessions.start(); await r.sessions.stop('NO_PHONE');
   assert.deepEqual(why, ['NO_PHONE']);
 });
+
+test('only the cameras on the screen are recorded; one taken off it mid-set keeps what it saw', async () => {
+  let shown = ['side'];
+  const r = await rig({ manager: { list: () => [{ id: 'side' }, { id: 'rack' }] }, onScreen: () => shown });
+  await r.sessions.start();
+  assert.deepEqual([...r.watchers.keys()], ['side']);
+  r.run('side', T0, T0 + 20, 0.05);
+  shown = ['rack']; r.sessions.screenChanged();
+  assert.deepEqual(r.sessions.info().cameras, ['rack']);
+  assert.equal(r.watchers.get('side').stopped, true);
+  await r.sessions.stop();
+  assert.deepEqual(r.cuts.map((c) => c.cameraId), ['side']);
+});
+
+test('movement with nobody in the picture, or in the middle of the rest, gives no clip', async () => {
+  const look = (r, from, to, p) => { for (let t = from; t < to; t += 0.5) r.watchers.get('side').onKeypoints({ t: t * 1000, p }, 1.8); };
+  const empty = await rig(); await empty.sessions.start();
+  look(empty, T0 - 10, T0 + 40, null);
+  empty.run('side', T0, T0 + 20, 0.05); empty.run('side', T0 + 20, T0 + 60, 0.0005);
+  await empty.sessions.stop();
+  assert.equal(empty.cuts.length, 0);
+
+  const late = await rig(); await late.sessions.start();
+  look(late, T0 - 10, T0 + 10, null); look(late, T0 + 10, T0 + 40, []);
+  late.run('side', T0, T0 + 20, 0.05); late.run('side', T0 + 20, T0 + 60, 0.0005);
+  await late.sessions.stop();
+  assert.equal(late.cuts[0].fromMs, T0 * 1000 + 9_500);
+
+  const rest = await rig(); rest.clock.t = (T0 - 20) * 1000; await rest.sessions.start();
+  rest.sessions.noteSetInfo({ exercise: 'Bench', restEndsAt: (T0 + 200) * 1000 });
+  rest.run('side', T0, T0 + 20, 0.05); rest.run('side', T0 + 20, T0 + 60, 0.0005);
+  await rest.sessions.stop();
+  assert.equal(rest.cuts.length, 0);
+});

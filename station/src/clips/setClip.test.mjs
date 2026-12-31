@@ -111,3 +111,22 @@ test('one of the cameras is off: the other is still kept', async () => {
     assert.deepEqual(s.described.map(([id, d]) => [id, d.set.found]), [[off === 'a' ? 'clip-b' : 'clip-a', 0]]);
   }
 });
+
+test('the clip starts 30 s before the end of the rest at most, and when somebody is in the picture', async () => {
+  const s = make(async () => null, undefined, { earliestStart: () => T - 50_000, sample: async () => {},
+    tracks: (from) => [{ cameraId: 'a', aspect: 1.8, frames: [], emptyUntilMs: from + 15_000 }] });
+  await s.run({ cameraId: 'a', key: 'k', sinceMs: 200_000, reps: 5, keep: true });
+  assert.deepEqual(s.cuts, [[-35_000, 0]]);
+});
+
+test('a camera that saw nobody gives no clip; when none did, the phone is told', async () => {
+  const views = (empty) => (from, to) => ['a', 'b'].map((cameraId) => ({ cameraId, aspect: 1.8, frames: [], emptyUntilMs: empty.includes(cameraId) ? to : from }));
+  const cams = [], cut = async (_d, c) => { cams.push(c); return c; }, msg = { cameraId: 'a', cameraIds: ['a', 'b'], key: 'k', sinceMs: 5_000, reps: 5, keep: true };
+  const one = make(async () => null, cut, { tracks: views(['a']), findIn: async (input) => ({ input }) });
+  await one.run(msg);
+  assert.deepEqual(cams, ['b']);
+  const none = make(async () => null, cut, { tracks: views(['a', 'b']) });
+  await none.run(msg);
+  assert.deepEqual(cams, ['b']);
+  assert.deepEqual(none.sent, [{ type: 'setClip', cameraId: 'a', key: 'k', code: 'NO_FOOTAGE' }]);
+});

@@ -100,7 +100,7 @@ class PlateTracker {
       throw ArgumentError('Plate too small or too close to the frame edge');
     }
     final t = PlateTracker._(fullR, r, h, level, maxMisses);
-    t._template = _patch(first, cx, cy, h);
+    t._setTemplate(_patch(first, cx, cy, h));
     t._px = t._lastX = cx.toDouble();
     t._py = t._lastY = cy.toDouble();
     t._lastT = first.tMs;
@@ -137,6 +137,16 @@ class PlateTracker {
   int get _scale => 1 << _level;
   final int _maxMisses;
   late Float64List _template;
+
+  /// [_template] ready to match, full and half size: made once per change.
+  late _Matcher _full, _half;
+
+  /// Where the plate's centre is in [_template], from the template's own
+  /// centre. Each blend copies a patch from the nearest whole pixel, so the
+  /// template creeps off the plate (up to 4 px over three slow reps on
+  /// synthetic video): followed here and put back in the position reported.
+  /// (Blending an interpolated patch instead softens it: snatches were lost.)
+  double _creepX = 0, _creepY = 0;
   double _px = 0, _py = 0;
   double _lastX = 0, _lastY = 0;
   double _vx = 0, _vy = 0;
@@ -165,7 +175,7 @@ class PlateTracker {
 
   static GrayFrame _down(GrayFrame f, int level) {
     for (var i = 0; i < level; i++) {
-      f = f.halved();
+      f = f.half;
     }
     return f;
   }
@@ -187,10 +197,7 @@ class PlateTracker {
     final predY = _py + _vy * dt;
 
     // Coarse: half size, every other template pixel.
-    final half = frame.halved();
-    final h2 = _h ~/ 2;
-    final t2 = _halveTemplate();
-    final stride2 = h2 > 10 ? 2 : 1;
+    final half = frame.half;
     // Missing (blur in a fast pull): the search widens with every miss, so
     // the plate is found again where it really is (a snatch ends far from
     // where the pull was heading) — each miss used to lose it for good.
@@ -201,7 +208,7 @@ class PlateTracker {
     var b2x = c2x, b2y = c2y;
     for (var y = c2y - r2; y <= c2y + r2; y++) {
       for (var x = c2x - r2; x <= c2x + r2; x++) {
-        final s = _ncc(half, t2, h2, x, y, stride2);
+        final s = _half.ncc(half, x, y);
         if (s > best2) {
           best2 = s;
           b2x = x;
@@ -210,20 +217,27 @@ class PlateTracker {
       }
     }
 
-    // Fine: full size around the coarse match.
+    // Fine: full size, uphill from the coarse match (±2 px). Ends
+    // with every neighbour of the best place scored, for the sub-pixel fit.
     final scores = <int, double>{};
-    var best = -2.0;
+    double at(int x, int y) => scores[_key(x, y)] ??= _full.ncc(frame, x, y);
     var bx = 2 * b2x, by = 2 * b2y;
-    for (var y = 2 * b2y - 2; y <= 2 * b2y + 2; y++) {
-      for (var x = 2 * b2x - 2; x <= 2 * b2x + 2; x++) {
-        final s = _ncc(frame, _template, _h, x, y, 1);
-        scores[_key(x, y)] = s;
-        if (s > best) {
-          best = s;
-          bx = x;
-          by = y;
+    var best = at(bx, by);
+    for (var step = 0; step < 4; step++) {
+      final fromX = bx, fromY = by;
+      for (var y = fromY - 1; y <= fromY + 1; y++) {
+        for (var x = fromX - 1; x <= fromX + 1; x++) {
+          final s = at(x, y);
+          // Never further than the coarse match's own uncertainty: climbing
+          // on let tracks slide off in a snatch.
+          if (s > best &&
+              (x - 2 * b2x).abs() <= 2 &&
+              (y - 2 * b2y).abs() <= 2) {
+            (best, bx, by) = (s, x, y);
+          }
         }
       }
+      if (bx == fromX && by == fromY) break;
     }
 
     // Coming back after misses needs a clearer match: the wide search also
@@ -240,15 +254,16 @@ class PlateTracker {
       _vy *= _coastDamping;
       return PlateSample(
         tMs: frame.tMs,
-        x: predX * _scale,
-        y: predY * _scale,
+        x: (predX + _creepX) * _scale,
+        y: (predY + _creepY) * _scale,
         score: best,
         found: false,
       );
     }
 
     double sub(double? a, double c, double? b) {
-      if (a == null || b == null) return 0;
+      // -2: that neighbour is off the frame.
+      if (a == null || b == null || a < -1 || b < -1) return 0;
       final d = a - 2 * c + b;
       return d >= 0 ? 0 : (0.5 * (a - b) / d).clamp(-0.5, 0.5);
     }
@@ -264,14 +279,18 @@ class PlateTracker {
     _py = _lastY = y;
     _lastT = frame.tMs;
     _misses = 0;
-    if (best > _updateScore) _blendTemplate(frame, bx, by);
+    final plateX = x + _creepX, plateY = y + _creepY;
+    if (best > _updateScore && _blendTemplate(frame, bx, by)) {
+      _creepX += (x - bx) * _updateRate;
+      _creepY += (y - by) * _updateRate;
+    }
     _found++;
     _scoreSum += best;
     _minFoundScore = math.min(_minFoundScore, best);
     return PlateSample(
       tMs: frame.tMs,
-      x: x * _scale,
-      y: y * _scale,
+      x: plateX * _scale,
+      y: plateY * _scale,
       score: best,
       found: true,
     );
@@ -291,17 +310,27 @@ class PlateTracker {
     return out;
   }
 
-  void _blendTemplate(GrayFrame f, int cx, int cy) {
+  /// False when the patch leaves the frame (nothing blended).
+  bool _blendTemplate(GrayFrame f, int cx, int cy) {
     if (cx - _h < 0 ||
         cy - _h < 0 ||
         cx + _h >= f.width ||
         cy + _h >= f.height) {
-      return;
+      return false;
     }
     final p = _patch(f, cx, cy, _h);
     for (var i = 0; i < p.length; i++) {
       _template[i] += (p[i] - _template[i]) * _updateRate;
     }
+    _setTemplate(_template);
+    return true;
+  }
+
+  void _setTemplate(Float64List template) {
+    _template = template;
+    _full = _Matcher(template, _h, 1);
+    final h2 = _h ~/ 2;
+    _half = _Matcher(_halveTemplate(), h2, h2 > 10 ? 2 : 1);
   }
 
   Float64List _halveTemplate() {
@@ -328,41 +357,56 @@ class PlateTracker {
     }
     return out;
   }
+}
 
-  /// Zero-mean NCC of [t] (size 2h+1) centred at ([cx], [cy]) in [f]; -2 when
-  /// the window leaves the frame.
-  static double _ncc(
-    GrayFrame f,
-    Float64List t,
-    int h,
-    int cx,
-    int cy,
-    int stride,
-  ) {
+/// A template (size 2h+1) to compare with many places: its mean is taken out
+/// and its norm computed once, not at every place.
+class _Matcher {
+  factory _Matcher(Float64List t, int h, int stride) {
+    final n = 2 * h + 1;
+    final m = (n + stride - 1) ~/ stride;
+    final zero = Float64List(m * m);
+    var sum = 0.0, k = 0;
+    for (var j = 0; j < n; j += stride) {
+      for (var i = 0; i < n; i += stride) {
+        sum += zero[k++] = t[j * n + i];
+      }
+    }
+    final mean = sum / zero.length;
+    var variance = 0.0;
+    for (k = 0; k < zero.length; k++) {
+      zero[k] -= mean;
+      variance += zero[k] * zero[k];
+    }
+    return _Matcher._(zero, variance, h, stride);
+  }
+  _Matcher._(this._zero, this._variance, this._h, this._stride);
+
+  final Float64List _zero;
+  final double _variance;
+  final int _h, _stride;
+
+  /// Zero-mean NCC centred at ([cx], [cy]) in [f]; -2 when the window leaves
+  /// the frame.
+  double ncc(GrayFrame f, int cx, int cy) {
+    final h = _h, stride = _stride;
     if (cx - h < 0 || cy - h < 0 || cx + h >= f.width || cy + h >= f.height) {
       return -2;
     }
-    final n = 2 * h + 1;
-    final px = f.pixels;
-    var sf = 0.0, sff = 0.0, st = 0.0, stt = 0.0, sft = 0.0;
-    var count = 0;
-    for (var j = 0; j < n; j += stride) {
-      final row = (cy - h + j) * f.width + cx - h;
-      final trow = j * n;
-      for (var i = 0; i < n; i += stride) {
-        final a = px[row + i].toDouble();
-        final b = t[trow + i];
+    final px = f.pixels, zero = _zero;
+    var sf = 0, sff = 0, k = 0;
+    var cov = 0.0;
+    for (var y = cy - h; y <= cy + h; y += stride) {
+      final row = y * f.width;
+      for (var i = row + cx - h; i <= row + cx + h; i += stride) {
+        final a = px[i];
         sf += a;
         sff += a * a;
-        st += b;
-        stt += b * b;
-        sft += a * b;
-        count++;
+        cov += a * zero[k++];
       }
     }
-    final varF = sff - sf * sf / count;
-    final varT = stt - st * st / count;
-    if (varF <= 1e-6 || varT <= 1e-6) return 0;
-    return (sft - sf * st / count) / math.sqrt(varF * varT);
+    final varF = sff - sf * sf / k;
+    if (varF <= 1e-6 || _variance <= 1e-6) return 0;
+    return cov / math.sqrt(varF * _variance);
   }
 }

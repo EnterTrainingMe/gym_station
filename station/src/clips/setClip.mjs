@@ -4,6 +4,7 @@ import { clipPath, cutFrom, deleteClip, describeClip } from './clips.mjs';
 import { cleanBy } from '../screen/screen.mjs';
 import { saveSample } from './selections.mjs';
 import { pipeFrames } from '../analysis/frames.mjs';
+import { StationError } from '../errors/errors.mjs';
 import { log } from '../logging/log.mjs';
 
 const MIN_S = 15;
@@ -46,17 +47,19 @@ export async function findInTrack(input, { signal = AbortSignal.timeout(TIMEOUT_
  * With `keep` the athlete selects by hand: nothing is cut away, the set found is only proposed (startMs/endMs).
  * The phone does not know which camera sees the athlete: with a session on, the one where the reps are in its keypoints is taken ([tracks]).
  * The other cameras on the screen ([cameraIds]) are kept too, whole, with the same moment proposed: every angle shown is recorded.
+ * What cannot be the set is left out, so that the phone gets it sooner: before 30 s ahead of the end of the rest ([earliestStart]),
+ * and on each camera the time before anybody is in the picture. A camera that saw nobody gives no clip.
  * Which set it is (`set`: {key, label, reps, found}) stays with the clip, so it can be linked long after the set.
  * Sends {type:'setClip', cameraId, key, clipId, reps (found), startMs?, endMs?} or {type:'setClip', cameraId, key, code}.
  */
-export function createSetClips({ dataDir, manager, broadcast, onClip = () => {}, onCut = () => {}, tracks = () => [], shared = () => false, cut = cutFrom(manager), find = findSet, findIn = findInTrack, drop = deleteClip, startOf = videoStartOf, describe = describeClip, sample = saveSample, now = Date.now }) {
+export function createSetClips({ dataDir, manager, broadcast, onClip = () => {}, onCut = () => {}, tracks = () => [], earliestStart = () => null, shared = () => false, cut = cutFrom(manager), find = findSet, findIn = findInTrack, drop = deleteClip, startOf = videoStartOf, describe = describeClip, sample = saveSample, now = Date.now }) {
   let taken = []; // [{cameraId, by, fromMs, toMs}]: sets already found, so that the next lifter is not given them
   let chain = Promise.resolve(); // one search at a time: the Pi has one set of hands
 
-  /** The camera whose keypoints hold the set, and where: {cameraId, miss, found} (times from [fromMs]). Null = seen by none. */
-  async function seenBy(asked, fromMs, toMs, reps, by) {
+  /** The camera whose keypoints ([seen]) hold the set, and where: {cameraId, miss, found} (times from [fromMs]). Null = seen by none. */
+  async function seenBy(seen, asked, fromMs, toMs, reps, by) {
     let best = null;
-    for (const { cameraId, aspect, frames: all } of tracks(fromMs, toMs)) {
+    for (const { cameraId, aspect, frames: all } of seen) {
       const others = taken.filter((x) => x.cameraId === cameraId && by && x.by.id !== by.id);
       const frames = others.length ? all.filter((f) => !others.some((x) => f.t >= x.fromMs && f.t <= x.toMs)) : all;
       const input = { type: 'range', aspect, durationMs: toMs - fromMs, ...(reps && { reps }), frames: frames.map((f) => ({ ...f, t: f.t - fromMs })) };
@@ -72,12 +75,15 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
 
   function run({ cameraId: asked, cameraIds, key, label, sinceMs, reps, keep, by }, toMs) {
     const askedS = sinceMs / 1000 || MAX_S;
-    const fromMs = toMs - Math.min(MAX_S, keep ? Math.max(KEEP_MIN_S, askedS + LEAD_S) : Math.max(MIN_S, askedS)) * 1000;
+    const fromMs = Math.max(toMs - Math.min(MAX_S, keep ? Math.max(KEEP_MIN_S, askedS + LEAD_S) : Math.max(MIN_S, askedS)) * 1000, earliestStart(by, toMs) ?? 0);
+    const views = tracks(fromMs, toMs);
+    /** Where the clip of that camera begins; [toMs] = it saw nobody. A camera the session does not watch: not known, all of it. */
+    const startOn = (c) => views.find((v) => v.cameraId === c)?.emptyUntilMs ?? fromMs;
     const set = { key, ...(label && { label }), ...(reps && { reps }), ...(by && { by }) };
     let cameraId = asked, release = () => {}, seen = null, angles = [];
     const cutAngle = async (c) => {
       try {
-        const id = await cut(dataDir, c, fromMs, toMs, { auto: true, set });
+        const id = await cut(dataDir, c, startOn(c), toMs, { auto: true, set });
         if (!shared()) onCut(c, fromMs, toMs);
         broadcast({ type: 'autoClip', cameraId: c, clipId: id });
         return id;
@@ -95,15 +101,16 @@ export function createSetClips({ dataDir, manager, broadcast, onClip = () => {},
     };
     // Cut at once, whatever the searches still waiting: the footage does not stay in the ring for long.
     const cutting = (async () => {
-      seen = await seenBy(asked, fromMs, toMs, reps, by);
-      cameraId = seen?.cameraId ?? asked;
+      seen = await seenBy(views.filter((v) => startOn(v.cameraId) < toMs), asked, fromMs, toMs, reps, by);
+      cameraId = seen?.cameraId ?? [asked, ...cameraIds].find((c) => startOn(c) < toMs);
+      if (!cameraId) { cameraId = asked; throw new StationError('NO_FOOTAGE', 'nobody in front of the cameras'); }
       release = manager.ring?.(cameraId)?.hold(fromMs - 10_000) ?? release;
       if (seen && by) taken = [...taken, { cameraId, by, fromMs: fromMs + seen.found.startMs, toMs: fromMs + seen.found.endMs }].slice(-20);
       // The session must not cut the same moment again. On a shared platform the stretch may also hold somebody else's set: only the set found is covered.
       if (!shared()) onCut(cameraId, fromMs, toMs);
       else if (seen) onCut(cameraId, fromMs + seen.found.startMs, fromMs + seen.found.endMs, { exact: true });
-      const main = cut(dataDir, cameraId, fromMs, toMs, { auto: true, set });
-      angles = cameraIds.filter((c) => c !== cameraId).map(cutAngle);
+      const main = cut(dataDir, cameraId, startOn(cameraId), toMs, { auto: true, set });
+      angles = cameraIds.filter((c) => c !== cameraId && startOn(c) < toMs).map(cutAngle);
       const id = await main;
       if (keep) broadcast({ type: 'autoClip', cameraId, clipId: id }); // it can be watched now, the search goes on
       return id;

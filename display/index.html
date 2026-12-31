@@ -81,13 +81,13 @@
   /* the installed version, small, so a screen can always be told apart from an older one */
   #version{position:fixed;left:50%;bottom:4px;transform:translateX(-50%);z-index:10;font-size:13px;opacity:.45;pointer-events:none}
   #storage{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;font-size:14px;opacity:.55;pointer-events:none;text-shadow:0 1px 3px #000}
-  #sessionbadge{position:fixed;right:12px;bottom:12px;z-index:10;padding:4px 12px;border-radius:8px;background:#0b6e4f;color:#fff;font-weight:700;font-size:18px;pointer-events:none}
+  #sessionbadge{position:fixed;right:12px;bottom:12px;z-index:10;padding:4px 12px;border-radius:8px;background:#e6a700;color:#000;font-weight:700;font-size:18px;pointer-events:none}
   #livecount{position:fixed;left:24px;top:24px;z-index:9;min-width:180px;padding:12px 24px;border-radius:18px;background:rgba(0,0,0,.62);color:#fff;text-align:center;pointer-events:none}
   #livecount[hidden]{display:none} #livecount small{display:block;font-size:22px;opacity:.8;text-transform:uppercase;letter-spacing:.08em} #livecount b{display:block;font-size:110px;line-height:1.05} #livecount span{display:block;font-size:30px;font-weight:700;color:#7cf0b4}
   /* what the room must know: this camera is public */
   #onair{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9;padding:6px 18px;border-radius:12px;background:#d22;color:#fff;font-weight:700;font-size:22px;pointer-events:none}
   #onair[hidden]{display:none} #onair.hiding{background:#444}
-  #sessionbadge[hidden]{display:none} #sessionbadge.warn{background:#e6a700;color:#000}
+  #sessionbadge[hidden]{display:none}
   .debug{position:absolute;left:12px;top:52px;z-index:3;padding:6px 10px;border-radius:8px;background:#000b;font:14px/1.5 ui-monospace,monospace;white-space:pre} body:not(.show-debug) .debug{display:none}
   body.idle{cursor:none}
   #health{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:3;padding:10px 18px;border-radius:12px;background:#b33;font-size:22px}

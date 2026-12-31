@@ -48,7 +48,7 @@ class LivePoseFeatures {
 
 /// Turns frames into [LivePoseFeatures], keeping a little state across frames:
 /// the side of the body the camera sees (smoothed so it doesn't flip on one
-/// noisy frame) and the torso length (EMA, the yardstick for distances).
+/// noisy frame) and the body's size on screen (the yardstick for distances).
 class LivePoseFeatureExtractor {
   LivePoseFeatureExtractor({this.aspectRatio = 1});
 
@@ -59,14 +59,16 @@ class LivePoseFeatureExtractor {
 
   static const _minVis = PoseMetrics.minVisibility;
 
-  double? _torso;
+  static const _sizeWindowMs = 2200;
+  final _sizes = <({int tMs, double size})>[];
+  double? _held;
   double _leftVis = 0;
   double _rightVis = 0;
 
   String get side => _rightVis > _leftVis ? 'right' : 'left';
 
   LivePoseFeatures? extract(PoseFrame raw) {
-    final f = aspectRatio == 1 ? raw : _isotropic(raw);
+    final f = raw.isotropic(aspectRatio);
     _updateSide(f);
     final torso = _updateTorso(f);
     if (torso == null) return null;
@@ -172,32 +174,61 @@ class LivePoseFeatureExtractor {
     _rightVis = _rightVis * keep + r * (1 - keep);
   }
 
+  /// The yardstick must not change while a rep is measured: heights are
+  /// `y / yardstick`, so a drifting one moves a still athlete (until 2026-12-19
+  /// a slow average took ~10 s to settle after the walk back from the phone,
+  /// and shrank on every deadlift filmed from the front: fake reps).
   double? _updateTorso(PoseFrame f) {
+    final size = _bodySize(f);
+    if (size != null) {
+      _sizes.add((tMs: f.tMs, size: size));
+      _sizes.removeWhere((s) => s.tMs < f.tMs - _sizeWindowMs);
+    }
+    return _held ?? recentSize;
+  }
+
+  /// Body size on screen over the last ~1.5 s (median), whatever is held.
+  double? get recentSize {
+    if (_sizes.isEmpty) return null;
+    final sorted = [for (final s in _sizes) s.size]..sort();
+    return sorted[sorted.length ~/ 2];
+  }
+
+  /// Keeps the current yardstick from now on (the athlete is in place).
+  void hold() => _held = recentSize;
+
+  /// Follows the body's size again (the athlete is still setting up).
+  void release() => _held = null;
+
+  /// Torso length, or the arm's when it looks longer: bent over towards the
+  /// camera the torso projects to almost nothing, the hanging arms don't.
+  static double? _bodySize(PoseFrame f) {
     final s = _mid(
       f,
       PoseLandmarkIndex.leftShoulder,
       PoseLandmarkIndex.rightShoulder,
     );
     final h = _mid(f, PoseLandmarkIndex.leftHip, PoseLandmarkIndex.rightHip);
-    if (s != null && h != null) {
-      final d = math.sqrt(math.pow(s.x - h.x, 2) + math.pow(s.y - h.y, 2));
-      if (d > 0.01) {
-        final t = _torso;
-        // Slow EMA: the torso projects shorter when the athlete leans towards
-        // the camera, the yardstick shouldn't follow that within a rep.
-        _torso = t == null ? d : t * 0.95 + d * 0.05;
-      }
-    }
-    return _torso;
+    if (s == null || h == null) return null;
+    final e = _mid(
+      f,
+      PoseLandmarkIndex.leftElbow,
+      PoseLandmarkIndex.rightElbow,
+    );
+    final w = _mid(
+      f,
+      PoseLandmarkIndex.leftWrist,
+      PoseLandmarkIndex.rightWrist,
+    );
+    final arm = e == null || w == null
+        ? 0.0
+        : _distance(s, e) + _distance(e, w);
+    final size = math.max(_distance(s, h), arm);
+    return size > 0.01 ? size : null;
   }
 
-  PoseFrame _isotropic(PoseFrame f) {
-    final v = List<double>.of(f.values);
-    for (var i = 0; i < v.length; i += PoseLandmarkIndex.valuesPerLandmark) {
-      v[i] *= aspectRatio;
-    }
-    return PoseFrame(tMs: f.tMs, values: v);
-  }
+  static double _distance(PosePoint a, PosePoint b) =>
+      math.sqrt(math.pow(a.x - b.x, 2) + math.pow(a.y - b.y, 2));
 
   static PosePoint? _mid(PoseFrame f, int l, int r) {
     final a = f.point(l), b = f.point(r);

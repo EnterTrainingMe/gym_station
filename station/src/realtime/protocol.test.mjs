@@ -41,5 +41,21 @@ test('a set done films the cameras on the screen, not the one the phone has sele
   await say({ type: 'setDone', cameraId: 'b' });
   await say({ type: 'startSet', cameraId: 'c' });
   await say({ type: 'setDone', cameraId: 'a' }); // both are recorded by hand
-  assert.deepEqual(done, [['b', ['b']], ['a', []], ['c', ['b', 'c']], ['c', ['c']]]);
+  assert.deepEqual(done, [['b', ['b']], ['b', ['b']], // a recording on the screen: the last live camera, not the phone's
+     ['c', ['b', 'c']], ['c', ['c']]]);
+});
+
+test('the cameras in use: live on the screen, kept while it only plays recordings, told at each change', async () => {
+  let changes = 0;
+  const handle = makeHandler('/nowhere', { list: () => ['a', 'b', 'c'].map((id) => ({ id })) }, { onScreen: () => changes++ });
+  const show = (panes, more) => handle({ type: 'screen', panes, ...more }, () => {}), clip = { kind: 'clip', clipId: '00000000-0000-0000-0000-000000000000' };
+  assert.deepEqual(handle.activeCameras(), ['a']);
+  await show([clip]);
+  assert.deepEqual(handle.activeCameras(), ['a']); // the first screen since the start
+  await show([clip], { pip: 'c' });
+  assert.deepEqual(handle.activeCameras(), ['c']);
+  await show([{ kind: 'live', cameraId: 'b' }]);
+  await show([clip]);
+  assert.deepEqual(handle.activeCameras(), ['b']);
+  assert.equal(changes, 4);
 });

@@ -10,18 +10,26 @@ import 'lift_phase.dart';
 /// are v1; a learned model (trained on the human corrections) replaces them
 /// behind the same contract — frames in, [LiftPhases] with its detector name out.
 abstract class LiftPhaseDetector {
-  /// Null when the frames can't tell (too few, nobody seen).
-  LiftPhases? detect(LiftFamily lift, List<PoseFrame> frames);
+  /// Null when the frames can't tell (too few, nobody seen). [aspectRatio] =
+  /// picture width / height (null = unknown), see [PoseFrame.isotropic].
+  LiftPhases? detect(
+    LiftFamily lift,
+    List<PoseFrame> frames, {
+    double? aspectRatio,
+  });
 }
 
 /// The phases of [frames] when [exerciseName] is a core lift, else null.
 LiftPhases? detectLiftPhases(
   String? exerciseName,
   List<PoseFrame> frames, {
+  required double? aspectRatio,
   LiftPhaseDetector detector = const RulesLiftPhaseDetector(),
 }) {
   final lift = liftFamilyOf(exerciseName);
-  return lift == null ? null : detector.detect(lift, frames);
+  return lift == null
+      ? null
+      : detector.detect(lift, frames, aspectRatio: aspectRatio);
 }
 
 /// Hand-written rules on the keypoints (2D, one camera). Every rule and
@@ -33,8 +41,12 @@ class RulesLiftPhaseDetector implements LiftPhaseDetector {
   static const name = 'rules-v1';
 
   @override
-  LiftPhases? detect(LiftFamily lift, List<PoseFrame> frames) {
-    final s = _Signals.of(frames);
+  LiftPhases? detect(
+    LiftFamily lift,
+    List<PoseFrame> frames, {
+    double? aspectRatio,
+  }) {
+    final s = _Signals.of([for (final f in frames) f.isotropic(aspectRatio)]);
     if (s == null) return null;
     final reps = switch (lift) {
       LiftFamily.snatch => _pulls(s, 'snatch'),
