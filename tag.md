@@ -28,7 +28,7 @@ git fetch --tags
 git tag --sort=-v:refname | head -n 3
 
 # 5. Tag and push: set the new number here
-VERSION=v1.10.0
+VERSION=v1.12.0
 git tag "$VERSION"
 git push origin "$VERSION"
 
